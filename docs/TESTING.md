@@ -1,0 +1,92 @@
+---
+created: 2026-09-27
+updated: 2026-09-27
+---
+
+# Asri Agent Testing
+
+Defines publication-specific checks, legacy regressions, and the limits of live verification.
+
+Run `npm run validate` from the project root. Node's built-in test runner loads Apps Script source in a VM; no runtime dependencies are required. The latest recorded combined run passed **123 tests** with zero failures for uploaded runtime 0.6.4. See [STATUS.md](STATUS.md) for current deployment and live verification evidence. Older counts/versions below describe rollout checkpoints.
+
+Full-catalog regressions simulate all 252 disabled profile links and 51 member searches across automatic batches, verifying 303 distinct visits and an unchanged source catalog. Throttle checks cover retries beyond three failures, saved-page resumption, provider cooldowns with other providers progressing, recovery of old terminal HTTP 429 rows, a 24-hour maximum delay and useful continuation scheduling. HTTP 5xx still stops after three failures; fatal pipeline errors still require explicit recovery. Four new throttle regressions failed against the previous implementation before the fix. These mocks do not prove live provider access or completion.
+
+Menu checks cover task delegation, output-workbook guards, busy/error feedback, read-only status, execution API pagination, active-state filtering, checker exclusion, HTML escaping, partial API failures, idle responses, and repeated-page refusal. Mocks do not establish live authorization or API availability; these require workbook verification.
+
+Publication tests cover normalized DOI uniqueness, shared members, DOI-less identity and promotion, full catalog intake despite disabled scaffold flags, OpenAlex all-type pagination, Semantic Scholar offsets, actual date precision, blocked/retryable HTTP responses, phase ordering, formula-safe persistence, source failure isolation, storage failure without cursor advancement, exact DOI enrichment, and positive/negative space examples. Venue/topic labels, generic engineering terms, speculative background mentions, and acoustic-black-hole analogies cannot establish Yes.
+
+Legacy tests retain the original scaffold's JSON/RSS, locks, source isolation, literal text, cursor recovery, and optional-trigger regressions. Legacy adapters are not the publication pipeline.
+
+Live verification must distinguish API availability from Apps Script network availability. Local OpenAlex/Semantic Scholar probes succeeded; Scholar returned a CAPTCHA page, CRIS/ResearchGate returned HTTP 403, and Scopus encountered redirects. In Apps Script, first readback confirms real Semantic Scholar metadata, source-specific blocked statuses, and OpenAlex HTTP 429. CLI upload is verified by 12 pushed files and the Asri editor's source list.
+
+Passing mocks do not establish exhaustive provider coverage, trigger completion, publisher-level metadata correctness, or classification accuracy across all papers. Inspect live ScanStatus/RunStatus, verify data uniqueness and member merging after the import, and independently evaluate classification on labeled examples. Record current live evidence and gaps in [STATUS.md](STATUS.md).
+
+Logging checks use one mocked log workbook for both tabs and verify its shared ID and tab names. They cover append-only history, nested run correlation, source retries, strict schema verification, secret redaction, literal-safe values, and logging outages that preserve the original scraper exception and cursor. Live `verifyPublicationLogging` completed and appended correlated verification events before consolidation; both histories now belong to one workbook. See [logging](LOGGING.md).
+
+Name-format checks verify plain member/author cells, legacy JSON compatibility, punctuation and association preservation, repeatable cleanup restricted to name columns, and refusal of malformed/lossy conversions before writing. Live bounded readback of both name columns across 8,317 publication rows found zero JSON wrappers. Sheets metadata confirms text formatting and wrapping; visual reinspection was unavailable because the Mac was locked.
+
+The reported enrichment failure has a regression using the exact plain member name `Prof. Yoav Schechner`, multiline authors, and a legacy JSON name row. It verifies enrichment completes without losing keys, DOI, members, authors, or provenance. Recovery checks derive all three resumable phases from saved data, retain cursors/attempts/enrichment markers and the original error, and reject unknown scan states, malformed structured fields, duplicate keys, active phases, and concurrent writers before clearing Error.
+
+Live recovery completed, scheduled a continuation, and the next automatic invocation started. Full identity readback retained all 8,348 keys/member IDs/member names and all 252 source scan rows unchanged. Completed enrichment markers increased from 1,684 to 1,730 with no previous completed markers lost. All 12 runtime/manifest files matched tested source; the menu binding was verified on immutable runtime version 2. Crossref throttling and incomplete source coverage remain explicit; these checks do not claim final import completion.
+
+On-demand classification checks cover both result tabs during active collection, stored-data/cursor/phase preservation, literal-safe output, empty snapshots, duplicate-key rejection, and lock contention. Rerun checks verify new abstract evidence, DOI promotion, member merging, and removal of stale result rows. A pipeline test executes real mocked collection, enrichment, and final classification after a snapshot; busy continuations retain phase/cursors and schedule one replacement trigger. Upload and live classification evidence are recorded separately in STATUS; mocks do not prove provider access or production execution.
+
+## Automatic Enrichment and Minimum-Year Checks
+
+The shipped policy enables enrichment and accepts explicit dates from 2026 onward, including later years and provider year/month precision. Scope tests reject older, undated and malformed-year values while preserving stored history. A mocked full pipeline verifies scraping, enrichment and final classification in that order; snapshots remain available during processing, and final classification waits for all unfinished eligible enrichment. OpenAlex, Crossref and Scopus requests use lower bounds without upper-year caps.
+
+Collection-query migration tests archive saved ScanStatus rows before restarting broader searches, preserve publication/completion markers, stop without clearing checkpoints when archiving fails, and avoid repeated restarts once the scope marker matches. Published/Ready checkpoints with unfinished eligible metadata return to enrichment; provider throttling schedules a continuation without publishing results. Menu checks verify that Collect next batch calls the full pipeline, forwards its continuation, and reports automatic continuation rather than completion for an unfinished phase.
+
+The live Flow & Commands guide is updated and visually inspected at 100% zoom. Upload/readback evidence is in [STATUS.md](STATUS.md). No live scrape, enrichment request, classification or mail was started to manufacture automatic-flow verification; trigger completion remains a live verification gap.
+
+## Manual Enrichment and Classification Checks
+
+Manual job checks exercise actual mocked start, enrichment, continuation, and final classification operations. They verify terminal collection prerequisites, identity validation, duplicate start handling, queued-only startup, an explicitly configured legacy pause, final classification waiting for manual enrichment, processing from 2026 onward, preserved history and completed markers, bounded batch continuation, persisted throttling retries, busy rescheduling, and fatal storage errors without result publication. Menu tests verify the combined command and continuation forwarding. These checks do not establish live provider success or background job completion; the feature is uploaded without starting a real job as a test.
+
+The combined command and its flow guide are uploaded and native-verified with library version 8. Real manual-job trigger completion and provider requests were not invoked as a feature test. The recorded final results at 15:57 preceded this command's upload and are not manual-job completion evidence.
+
+## Crossref Discovery Checks
+
+At the Crossref/scope checkpoint, `npm run validate` passed 76 tests. Crossref checks cover every member (including members without profile links), stable IDs, unchanged source workbook, idempotent reconciliation, preservation of saved scan/publication data, academic-title removal, explicit aliases, optional middle initials, rejection of unrelated authors and coauthor-only affiliation evidence, DOI merging, rejected-page pagination, the offset cap, malformed responses and continuation scheduling. A live keyless query for Yoav Schechner with Technion affiliation returned HTTP 200 and candidate author/affiliation metadata. Local API access does not establish Apps Script collection success.
+
+## Local Time Checks
+
+Timestamp checks cover Jerusalem summer/winter conversion, midnight rollover, repeated clock times when daylight saving ends, exact `dd/mm/yy HH:mm` display, repeatable history conversion, invalid timestamps rejected before writes, unchanged scan cursors and publication dates, future log appends, and local execution-viewer timestamps with unknown-start fallback. A native-date regression checks millisecond preservation through repeated ScanStatus writes and the exact 60-second retry boundary. The Apps Script date formatter is mocked through Node’s IANA timezone data; live formatter execution and workbook readback provide the integration check.
+
+## 2026 Scope Verification — 2026-09-27
+
+The scope checkpoint passed 76 combined tests. Policy cases verify year-only/full dates, older/future/unknown exclusions, retained history and cursors, zero-request legacy enrichment while paused, final classification with unmodified incomplete enrichment markers, saved Enrichment phase bypass, Crossref reconciliation, and OpenAlex/Crossref query dates. At that checkpoint, live connector readback verified 88 visible publications all dated 2026 and 88 unique classification keys. The live intervention completed and RunStatus records year 2026 with enrichment Disabled. Full source availability and classification accuracy remain separate coverage limitations.
+
+Live Apps Script Crossref collection is verified for the first member at 2026-09-27T15:31:18.407+03:00: 40 candidates examined, two accepted and persisted, exhausted search marked Partial. The request respects the active 2026 scope. Other member searches were then pending or in progress; this verifies the adapter in Apps Script without claiming full collection completion.
+
+Live timestamp migration completed with 605 converted cells. Readback verifies local offsets across all populated timestamp columns and `Asia/Jerusalem` in both writable workbook settings. Native Runs and RunStatus render correctly at 100% zoom. The combined runtime and menu match uploaded files byte-for-byte, with menu library version 5.
+
+Live menu verification at 15:32:24.079+03:00 displayed both an editor classification invocation and an automatic pipeline invocation with local start times and elapsed seconds. This verifies real active-execution rendering through library version 5, beyond the mocked timestamp checks.
+
+After the first scoped collection batch, the completed 15:35:39 Jerusalem snapshot contains 112 Publications rows with zero dates outside 2026 and 112 unique Classification keys. All original 8,348 publication dates remain unchanged; all 24 added records are dated 2026. RunStatus labels Snapshot, 42 unfinished sources, and Enrichment Disabled.
+
+## Live Activity Checks
+
+Activity regression checks verify exact one-based ScanStatus row reporting before provider requests, member/source details, local update timestamps, immediate blank timestamps after completion or source failures, preserved pipeline continuations/checkpoints, original PublicationData row numbers after year filtering, busy workers protected from competing invocations/cleanup, idempotent legacy Phase migration, and interrupted-worker cleanup that preserves scan/publication data. A storage error remains authoritative even if activity cleanup fails. Fast loops sample progress instead of writing status for every in-memory record.
+
+Live scheduled collection advanced through actual ScanStatus rows with local update timestamps; row 284 independently matches Prof. Amos Ori. After normal batch completion, connector readback and native RunStatus at 1636 × 1118, 100% zoom verify Phase NA, Current row NA and blank Last update, while Pipeline phase remains Collection. The temporary cleanup trigger disappeared and the pipeline continuation remained. All 14 runtime/manifest and four menu files match live source byte-for-byte; menu library version 6 is pinned. Interrupted-worker cleanup remains mock-tested because no real invocation was cancelled.
+
+## Date and Time Display Correction
+
+All 83 local checks passed at the timestamp checkpoint. The screenshot value `2026-09-27T15:44:22.955+03:00` now displays as `27/09/26 15:44`. Live migration completed with 578 converted cells after the active batch released its lock. Immediate bounded readback found zero ISO text in the operating timestamp columns and RunStatus values/notes. Native inspection at 100% zoom confirms RunStatus, ScanStatus, Classification, Runs, Debug and the execution viewer. ScanStatus remains a native date with precise retry timing; other operating timestamps use minute text. The 14 runtime/manifest files and four menu files match uploaded source, with library version 7 pinned.
+
+## Findings Newsletter Checks — 2026-09-27
+
+The original newsletter checkpoint passed 100 tests, including the concurrent manual enrichment command. Newsletter regressions exercise actual classification and mail mocks: snapshot and final sending, active-year/Yes-only selection, merged members and five requested fields, repeat suppression across snapshots/finals, DOI promotion, newly relevant stored records, refreshed/retracted pending records, free-quota deferral and independent retry, wrong accounts/missing authorization, bounded multi-issue digests, provider HTML escaping, unsafe-link rejection, missing metadata, actual date precision, and busy locks. A post-send ledger failure and an ambiguous send exception both leave Sending and suppress automatic duplicates. At that checkpoint manual enrichment completion produced an enriched final newsletter under the paused default policy.
+
+`node tests/newsletter-preview.js` generates illustrative desktop and 390px preview files from the production renderer without sending mail. The browser runtime failed to connect; the alternate browser's URL policy then rejected local-file previews. Visual QA is not verified and no screenshots were obtained. Real Gmail delivery, new OAuth consent, triggered retries and Gmail/Outlook/mobile rendering are not established by mocks. See [NEWSLETTER.md](NEWSLETTER.md) for activation checks.
+
+## Newsletter Formatting Checks — 2026-09-27
+
+The final combined release passes **111 tests**, including the all-items newsletter and concurrent full-name cell-limit correction. Runtime 0.6.0 and immutable menu library 10 are uploaded with byte-for-byte source readback; release evidence is in [STATUS.md](STATUS.md). Checks cover active-member flags and catalog-header validation for grouping; every Yes type/member within 2026+ scope; exclusion of No/older items; later years and scope labels; shared DOI merging with preferred active owner or alphabetically first associated-member fallback; sorted groups; raw metadata preservation; real HTML title links; all authors in a 35-author list; initials, particles, hyphens, surname-first names, suffixes and mononyms. Missing/truncated authors and legacy detail are explicitly labeled while eligible new items send; metadata changes to sent items never cause repeats. Final fixtures require completed enrichment under automatic policy. This supersedes the earlier article/active-member exclusions and metadata hold behavior. Generated previews remain illustrative. Mocks establish no real mail receipt or rendered client QA.
+
+## Interrupted Saved-Job Recovery Checks — 2026-09-27
+
+A regression reproduces the reported Collect next batch skip: an orphaned manual Classification checkpoint and no worker trigger. The full command now reports Queued, restores one saved-job trigger and one pipeline continuation, and leaves source timestamps unchanged until actual collection. After saved-job completion, the mocked next pipeline run archives the old query scope, collects all sources and updates Last attempt. Repeated starts restore missing triggers without duplicates. A Sheets-timeout regression preserves the Classification checkpoint, retries once and completes; fatal storage errors still stop. Menu checks prevent any manual-job skip from displaying Completed. The combined suite passes 115 tests.
+
+The interrupted-tab regression accepts only a truly blank NewsletterDelivery sheet, restores its exact headers, and retains strict rejection of a nonempty sheet with unknown headers. Final combined validation passes 116 tests. Live recovery now verifies the corrected Queued dialog, a restored worker, actual Collection and source Last attempt changes to 16:53. All 303 archived source checkpoints retain IDs, member IDs, platforms and URLs. Full import and email delivery are still separate verification gaps.

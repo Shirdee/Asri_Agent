@@ -1,0 +1,80 @@
+// Crossref author searches are candidate discovery, not researcher identity records.
+function pubCrossrefNames_(name) {
+  const plain = asriText_(name).replace(/^(?:(?:distinguished|retired|assoc\.?|prof\.?|dr\.?|mr\.?|mrs\.?|ms\.?|emeritus|emerita)\s+)+/i, '');
+  const parts = plain.split(/\s*\/\s*/), primary = parts[0].replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const names = [primary], nickname = parts[0].match(/\(([^)]+)\)/);
+  if (nickname) names.push(nickname[1].trim() + ' ' + primary.split(' ').slice(1).join(' '));
+  parts.slice(1).forEach(alias => names.push(alias.includes(' ') ? alias : primary.split(' ').slice(0,-1).join(' ') + ' ' + alias));
+  return pubUnique_(names);
+}
+function pubCrossrefNameKey_(name) {
+  // Ignore accents, punctuation and optional middle initials; never expand initials or guess nicknames.
+  const tokens = String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/);
+  return tokens.filter((token,i) => i === 0 || i === tokens.length-1 || token.length > 1).join(' ');
+}
+function pubCrossrefSearchUrl_(name) {
+  return 'https://api.crossref.org/works?query.author=' + encodeURIComponent(pubCrossrefNames_(name).join(' '))
+    + '&query.affiliation=Technion&rows=100&mailto=asri-recipient-1%40example.invalid';
+}
+function pubCrossrefPage_(source, cursor) {
+  const offset = Number(cursor || 0);
+  if (!Number.isInteger(offset) || offset < 0 || offset > 10000) throw new Error('Invalid Crossref search offset');
+  // Offset survives Apps Script continuations; Crossref cursors expire after five minutes.
+  const data = JSON.parse(pubHttp_(pubCrossrefSearchUrl_(source.memberName) + (ASRI_PUB.MIN_PUBLICATION_YEAR ? '&filter=from-pub-date:' + ASRI_PUB.MIN_PUBLICATION_YEAR + '-01-01' : '') + '&offset=' + offset, 'Crossref')).message;
+  if (!data || !Array.isArray(data.items) || !Number.isInteger(data['total-results']) || data['total-results'] < 0) throw new Error('Unexpected Crossref search response');
+  const names = pubCrossrefNames_(source.memberName).map(pubCrossrefNameKey_), items = [];
+  for (const w of data.items) {
+    // Affiliation must belong to the matching author, not another coauthor.
+    const matched = (w.author || []).some(a => names.includes(pubCrossrefNameKey_([a.given,a.family].filter(Boolean).join(' ') || a.name))
+      && (a.affiliation || []).some(affiliation => /\btechnion\b/i.test(affiliation.name || '')));
+    const doi = pubDoi_(w.DOI), title = (w.title || [])[0];
+    if (!matched || !doi || !title) continue;
+    const date = w['published-online'] || w['published-print'] || w.published || w.issued;
+    const parts = date && date['date-parts'] && date['date-parts'][0];
+    items.push({id:doi,doi,title,link:'https://doi.org/' + doi,
+      date:parts ? parts.map((value,i) => i ? String(value).padStart(2,'0') : String(value)).join('-') : '',
+      authors:(w.author || []).map(a => [a.given,a.family].filter(Boolean).join(' ') || a.name).filter(Boolean),
+      venue:(w['container-title'] || [])[0],type:w.type,abstract:w.abstract});
+  }
+  const next = offset + data.items.length;
+  const finished = data.items.length < 100 || next >= data['total-results'], capped = !finished && next > 10000;
+  return {items,next:finished || capped ? '' : String(next),complete:false,partial:finished || capped,
+    detail:'Crossref candidate search: ' + data.items.length + ' examined, ' + items.length + ' accepted; total ' + data['total-results']
+      + '; exact name and matching-author Technion affiliation required; missing affiliations/name variants excluded; '
+      + (capped ? '10,000-offset API limit reached; remaining candidates unavailable' : finished ? 'search exhausted; bibliography coverage remains partial' : 'more candidates pending')};
+}
+function addCrossrefSources() {
+  return pubLoggedRun_('addCrossrefSources','Source setup',() => {
+    const result = pubReconcileCrossrefSources_();
+    if (result.added && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'runPublicationPipeline')) pubScheduleContinuation_('Collection');
+    return result;
+  });
+}
+function pubReconcileCrossrefSources_() {
+  const lock = pubOperationLock_(1000,'Source setup');
+  try {
+    const states = pubRows_('ScanStatus'), sources = pubCatalog_(), byId = new Map(states.map(row => [row[0],row]));
+    if (byId.size !== states.length) throw new Error('Duplicate scan source ID');
+    const phase = pubPipelineState_();
+    if (phase && phase[1] === 'Error') throw new Error('Resolve pipeline Error before adding Crossref sources');
+    if (states.some(row => !sources.some(s => s.id === row[0]))) throw new Error('Catalog changed; run initializePublications to reconcile');
+    const added = [];
+    sources.forEach(s => {
+      const row = byId.get(s.id);
+      if (row && (row[1] !== s.memberId || row[2] !== s.platform || row[3] !== s.url)) throw new Error('Catalog changed; run initializePublications to reconcile');
+      if (!row) {
+        if (s.platform !== 'Crossref') throw new Error('Catalog changed; run initializePublications to reconcile');
+        added.push([s.id,s.memberId,s.platform,s.url,'Pending','',0,0,'','']);
+      }
+    });
+    if (added.length) {
+      pubWrite_('ScanStatus',states.concat(added));
+      pubState_('Version',ASRI_PUB.VERSION,'Crossref discovery for every member; source workbook remains read-only');
+      pubState_('Crossref sources',sources.filter(s => s.platform === 'Crossref').length,'Exact member-name and matching-author Technion affiliation checks; partial coverage');
+      pubState_('Pipeline phase','Collection',added.length + ' Crossref sources added; existing publication data and scan progress retained');
+      pubState_('Collection coverage','Partial','Crossref candidate searches pending; source affiliation/name metadata can limit coverage');
+      pubDebug_('INFO','CrossrefSourcesAdded',null,{added:added.length,sources:states.length+added.length});
+    }
+    return {added:added.length,sources:states.length+added.length};
+  } finally { lock.releaseLock(); }
+}

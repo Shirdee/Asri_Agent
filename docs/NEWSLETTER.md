@@ -1,0 +1,78 @@
+---
+created: 2026-09-27
+updated: 2026-09-27
+---
+
+# ASRI Research Dispatch
+
+Defines the newsletter's article selection, delivery history, email design, and activation checks.
+
+## Requested Behavior
+
+The founder requested a designed newsletter to Asri's own account, `asri-recipient-1@example.invalid`, after a full scrape, enrichment, and classification cycle. Manual classification snapshots send newsletters too. Automatic enrichment follows scraping and precedes final classification for publications dated **2026 or later**.
+
+The founder's latest correction is **all new items enter the newsletter**. Both classification entrypoints select every unsent publication dated 2026 or later whose current **Is space related** decision is **Yes**. All publication types and all associated ASRI members qualify, including inactive members, conference proceedings, reviews, preprints and unknown types. This correction supersedes the earlier newsletter article-type and active-member exclusion rules. Collection and workbook result contracts remain unchanged.
+
+An active member has **Is ASRI worker = 1 OR Is Post-relevant = 1** in the source Members sheet. Each shared publication appears once, assigned to the alphabetically first active associated member when one exists; otherwise, the alphabetically first associated member. Academic prefixes are ignored for alphabetical order; catalog display names are preserved. Missing membership is labeled explicitly. Groups sort alphabetically and entries within each group sort by title.
+
+Each entry reads **"Article Title", Author list, Journal / Conference**. The quoted title links to the publication URL. Every known author appears with given names reduced to initials, e.g. `P. Gurfil`; middle initials, surname particles and hyphens are retained. No `et al.` is inserted or displayed. A single-name author is preserved because no given/family boundary is known. Missing or known truncated author metadata is explicitly labeled **full author list not supplied**; it does not prevent inclusion. Known author names remain listed. Raw member and author cells remain unchanged. Publication date is shown below the citation at provider precision; missing venue, date or safe link is labeled. The newsletter also links to the full publication workbook. No Word document is produced.
+
+A bounded read-only check of the existing 129-row Publications results found **33 Yes decisions**, all candidates under the latest all-items rule. The earlier 13-article / 6-active-member selection was superseded. These counts are selection evidence, not proof of a sent issue or new collection.
+
+The first email includes the eligible unsent backlog. Later updates include only newly relevant, unsent articles. Changes to sent metadata or member associations do not cause repeats. A snapshot can send an article before final classification, and the final run does not resend it. If no new eligible articles exist, no email is sent and RunStatus says `No new articles`.
+
+## Flow
+
+```mermaid
+flowchart TD
+  Scraper[Asri scraper: collect publications from 2026 onward] --> Metadata[Metadata: automatic enrichment in bounded batches]
+  Metadata --> Final[Classifier: final decisions after processing finishes]
+  Operator[Asri operator: classify available data] --> Snapshot[Classifier: manual snapshot of saved metadata]
+  Final --> Select[Newsletter: select all new Yes publications; compare identity history]
+  Snapshot --> Select
+  Select -->|Unsent key or provider identity| Queue[ASRI Scraper Logs: NewsletterDelivery queue]
+  Select -->|No new relevant articles| Quiet[RunStatus: No new articles; no email]
+  Queue -->|All items, with explicit metadata labels| Guard[Verify Asri execution account and remaining free mail quota]
+  Guard -->|Quota available| Checkpoint[Persist Sending batch; flush before delivery]
+  Guard -->|Quota exhausted| Later[One-shot newsletter retry after 24 hours]
+  Later --> Guard
+  Checkpoint --> Mail[Google MailApp: send HTML and plain text to Asri itself]
+  Mail -->|Successful return and persisted receipt| Sent[NewsletterDelivery: Sent; suppress future duplicates]
+  Mail -->|Exception or interrupted receipt| Review[RunStatus: Needs review; inspect inbox before retry]
+```
+
+## Design
+
+ARIA's editorial layout uses a navy masthead, warm cream background, pale green summary, teal accents, serif article headlines and readable sans-serif metadata. The email uses presentation tables, inline styles and system fonts. It has no external images, scripts, tracking pixels, web fonts, or motion. Mobile padding and headline size adapt below 600px; long text wraps. Article links and the collection action have explicit labels. A plain-text alternative contains every requested field.
+
+[Desktop preview](newsletter-preview.html) and [390px preview](newsletter-preview-mobile.html) use illustrative articles, clearly marked in their titles and issue identifier. Regenerate both with `node tests/newsletter-preview.js`. These are generated examples of the production template, not real research findings or delivery evidence.
+
+Visual verification is **not verified**: the browser connection failed, and the alternate browser rejected the local-file URL under its security policy. No screenshot or Gmail/Outlook rendering pass is claimed. Gmail delivery, actual inbox appearance, mobile rendering, and keyboard/focus behavior still need live verification after activation.
+
+## Delivery Contract
+
+`NewsletterDelivery` lives in ASRI Scraper Logs. Publication and current-state tabs retain their column contracts. The ledger is created there by initialization or lazily on the first classification. Its columns are publication key, identity aliases, delivery status, batch ID, updated time, title, ASRI members, publication date, journal/venue, link, and detail. Details preserve the originating snapshot/final, coverage, year scope, enrichment context, assigned active member, full author array, completeness flag and publication type. The existing 11-column ledger schema is unchanged. Operational timestamps use local `dd/mm/yy HH:mm`.
+
+Identity aliases include the normalized publication key and exact provider platform/ID pairs. These suppress repeats when the same DOI appears under several members, metadata changes, or a DOI-less record later receives a DOI. Do not delete sent history. Pending metadata refreshes on a later classification, and pending papers that no longer meet relevance or date criteria are removed on the next classification; Sent history remains.
+
+Missing author or grouping detail in legacy Pending rows is labeled in the message. Metadata gaps do not block sending or cause later repeats after a successful send. Later classifications refresh unsent metadata.
+
+Each issue contains at most 20 articles and at most 75,000 UTF-8 bytes across its HTML and plain-text bodies. More articles use subsequent one-shot newsletter invocations. Oversized single articles stop with `Needs review`; full fields remain queued without truncation. Mail retries have their own handler, `retryPendingPublicationNewsletter`, and do not start collection or modify its checkpoint/cursors. Lock contention defers a newsletter retry by one minute.
+
+Before MailApp is called, selected rows are persisted as `Sending` with a batch ID and flushed. Successful MailApp return advances them to `Sent`. A send exception or interruption leaves `Sending`, displays `Needs review`, and prevents automatic resending. This avoids automatic duplicates when delivery is uncertain; it is not an exactly-once delivery guarantee. MailApp success also does not prove inbox receipt or exclude a later bounce.
+
+For uncertain delivery, inspect Asri's inbox/Sent folder using the subject, issue identifier, and batch ID. After verifying delivery, set every row of that batch to `Sent`. If delivery did not occur, set those rows to `Pending`, then run `retryPendingPublicationNewsletter` as Asri. Do not reset a batch merely because its original execution failed.
+
+## Free Service and Permissions
+
+Use Google's existing Apps Script MailApp only, with no paid provider or billing setup. Google's documented consumer allowance is currently 100 email recipients per day and a 200 KB body per message. Quotas vary by account and can change; the runtime checks `getRemainingDailyQuota()` before each issue and defers by 24 hours at zero. Exceeding quotas raises an exception, rather than buying capacity. [Google quotas](https://developers.google.com/apps-script/guides/services/quotas), [MailApp API](https://developers.google.com/apps-script/reference/mail/mail-app).
+
+Both runtime and bound-menu manifests add `script.send_mail` and `userinfo.email`. The former sends mail without inbox access; the latter verifies the effective execution user is exactly the Asri account. No Gmail read permission is added. Wrong execution accounts and absent authorization retain pending articles and display `Needs authorization`; no send occurs.
+
+The earlier newsletter upload used immutable library version 8 and passed 100 tests. The final all-items newsletter, automatic 2026+ flow and concurrent full-name cell-limit correction pass **111 combined tests**. The coordinated runtime 0.6.0 upload completed at **16:39:35 Jerusalem on 27/09/26**; all 15 runtime/manifest files matched readback byte-for-byte. The bound menu upload completed at **16:40:07**; all four files matched readback and its manifest pins immutable runtime library **10**. See [STATUS.md](STATUS.md) for combined release evidence. The bound menu forwards `retryPendingPublicationNewsletter` so library-created retry triggers can invoke the shared mail worker from either project.
+
+Activation requires Asri reauthorization for the added mail permissions if prompted. Run the intended classification action and inspect NewsletterDelivery, RunStatus, logs, and inbox receipt. No live job, classification, mail send, or new OAuth permission was invoked as a test of these changes. Authorization, delivery, and email-client rendering remain unverified.
+
+## Interrupted Tab Initialization Recovery — 2026-09-27
+
+A Google Sheets timeout left NewsletterDelivery present but entirely blank. Runtime 0.6.2 initializes headers on either a new or empty tab, preserving strict schema validation for every nonempty tab. Live recovery verified the empty tab before restoring its exact 11-column headers; there were no ledger records to overwrite. This release preserves newsletter selection, renderer, sent identity and quota behavior. The combined suite passes 116 tests; delivery and inbox receipt remain unverified.
