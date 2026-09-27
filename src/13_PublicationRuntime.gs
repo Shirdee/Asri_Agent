@@ -18,10 +18,20 @@ function pubRows_(name) {
   const sheet = pubSheet_(name);
   return sheet.getLastRow() < 2 ? [] : sheet.getRange(2,1,sheet.getLastRow()-1,ASRI_PUB.HEADERS[name].length).getValues();
 }
-function pubWrite_(name, rows) {
+function pubWrite_(name, rows, manualReviews) {
   const sheet = pubSheet_(name), width = ASRI_PUB.HEADERS[name].length, old = sheet.getLastRow()-1;
-  if (rows.length + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
   if (rows.some(r => r.length !== width || r.some(v => String(v == null ? '' : v).length > 49000))) throw new Error('Sheet cell limit exceeded in ' + name + '; no silent truncation');
+  if (['PublicationData','Publications'].includes(name)) {
+    const dois = new Set(), column = name === 'PublicationData' ? 8 : 6;
+    rows.forEach(row => {const doi=pubDoi_(asriUnliteral_(row[column]));if (doi && dois.has(doi)) throw new Error('Duplicate normalized DOI in ' + name);if (doi) dois.add(doi);});
+  }
+  if (name === 'Publications') {
+    manualReviews = manualReviews || pubManualReviews_(rows.map(r => ({key:pubDoi_(r[6]) ? 'doi:' + pubDoi_(r[6]) : '',doi:r[6],title:r[1],provenance:[]})));
+    if (manualReviews.notes.length !== rows.length) throw new Error('Manual review alignment mismatch');
+  }
+  if (rows.length + 1 > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
+  // Persist immutable full lists before any referencing publication row/checkpoint.
+  if (['PublicationData','Publications','NewsletterDelivery'].includes(name)) pubPersistAuthorsOverflow_();
   // Raw text writes avoid formula execution; dates preserve source precision as text.
   if (rows.length) {
     sheet.getRange(2,1,rows.length,width).setNumberFormat('@').setValues(rows.map(r => r.map((value,index) =>
@@ -30,6 +40,10 @@ function pubWrite_(name, rows) {
     if (name === 'ScanStatus') sheet.getRange(2,9,rows.length,1).setNumberFormat('dd/MM/yy HH:mm');
   }
   if (old > rows.length) sheet.getRange(rows.length+2,1,old-rows.length,width).clearContent();
+  if (name === 'Publications' && manualReviews.enabled) {
+    if (rows.length) sheet.getRange(2,10,rows.length,1).setValues(manualReviews.notes.map(note => [asriLiteral_(note)]));
+    if (old > rows.length) sheet.getRange(rows.length+2,10,old-rows.length,1).setValues(Array.from({length:old-rows.length},() => ['']));
+  }
 }
 function pubCatalog_() {
   const catalog = SpreadsheetApp.openById(ASRI_PUB.SOURCE_ID);
@@ -48,18 +62,32 @@ function pubCatalog_() {
   });
   // Crossref has no researcher profile URLs. Derive stable searches from stored member IDs.
   members.forEach((name, memberId) => {
-    if (sources.some(s => s.memberId === memberId && s.platform === 'Crossref')) return;
+    if (sources.some(s => s.id === memberId + '-crossref-01')) return;
     const id = memberId + '-crossref-01';
     if (seen.has(id)) throw new Error('Crossref source ID collision: ' + id);
     seen.add(id);
     sources.push({id,memberId,memberName:name,platform:'Crossref',url:pubCrossrefSearchUrl_(name)});
   });
+  members.forEach((name,memberId) => {
+    const identity = pubMemberIdentity_(memberId);
+    if (!(identity.aliases && identity.aliases.length || identity.orcid)) return;
+    const id = memberId + '-crossref-identity-01';
+    if (seen.has(id)) throw new Error('Identity search source ID collision');
+    seen.add(id);
+    sources.push({id,memberId,memberName:name,platform:'Crossref',identityQuery:true,
+      url:identity.orcid ? 'https://api.crossref.org/works?filter=orcid:' + identity.orcid + '&rows=100&mailto=asri-recipient-1%40example.invalid'
+        : pubCrossrefSearchUrl_(identity.aliases.join(' / '))});
+  });
   return sources;
 }
 function pubState_(key, value, note) {
   const rows = pubRows_('RunStatus'), index = rows.findIndex(r => r[0] === key);
-  const row = [key,value,note || '']; if (index < 0) rows.push(row); else rows[index] = row;
-  pubWrite_('RunStatus', rows);
+  const row = [key,value,note || ''];
+  if (row.some(v => String(v == null ? '' : v).length > 49000)) throw new Error('Sheet cell limit exceeded in RunStatus; no silent truncation');
+  const literal = row.map(asriLiteral_), sheet = pubSheet_('RunStatus');
+  // A status update must not replay an old copy of another task's checkpoint.
+  if (index < 0) sheet.appendRow(literal);
+  else sheet.getRange(index+2,2,1,2).setNumberFormat('@').setValues([literal.slice(1)]);
 }
 function pubOperationLock_(waitMs, phase) {
   const lock = LockService.getScriptLock();
@@ -68,13 +96,14 @@ function pubOperationLock_(waitMs, phase) {
     error.publicationBusy = true;
     throw error;
   }
+  if (pubStopRequested_()) { lock.releaseLock(); throw pubStopError_(); }
   try { pubStartActivity_(phase || (pubLogContext_ && pubLogContext_.phase) || 'Maintenance'); }
   catch (error) {
     try { pubFinishActivity_(); } catch (_) { /* The scheduled check can retry cleanup. */ }
     lock.releaseLock(); throw error;
   }
   return {releaseLock:() => {
-    try { pubFinishActivity_(); }
+    try { pubFinishActivity_(); pubRecordTaskStop_(); }
     catch (error) { console.error('ASRI activity cleanup failure: ' + pubLogText_(error.message)); }
     finally { lock.releaseLock(); }
   }};
@@ -91,7 +120,9 @@ function pubCleanPublicationNames_() {
     const columns = [3,7].map(column => {
       const range = sheet.getRange(2,column,count,1), current = range.getValues();
       const values = current.map(row => {
-        const text = asriUnliteral_(row[0]), names = pubNamesFromCell_(text), clean = pubNameCell_(names);
+        const text = asriUnliteral_(row[0]);
+        if (column === 7 && pubOverflowReference_(text)) return [row[0]];
+        const names = pubNamesFromCell_(text), clean = pubNameCell_(names);
         if (JSON.stringify(pubNamesFromCell_(clean)) !== JSON.stringify(names)) throw new Error('Name list contains embedded line breaks; refusing a lossy conversion');
         if (clean.length > 49000) throw new Error('Name cell exceeds Sheets limit');
         if (clean !== text) updatedCells++;
@@ -112,11 +143,13 @@ function pubInitializePublications_() {
     Object.keys(ASRI_PUB.HEADERS).forEach(name => { const s = pubStorageBook_(name).getSheetByName(name); if (s && s.getLastRow()) pubSheet_(name); });
     Object.keys(ASRI_PUB.HEADERS).forEach(name => {
       const storage = pubStorageBook_(name), sheet = storage.getSheetByName(name) || storage.insertSheet(name), headers = ASRI_PUB.HEADERS[name];
-      if (!sheet.getLastRow()) sheet.getRange(1,1,1,headers.length).setValues([headers]);
-      sheet.setFrozenRows(1);
-      sheet.getRange(1,1,1,headers.length).setFontWeight('bold').setBackground('#e8edf3').setWrap(true);
-      sheet.setColumnWidths(1,headers.length,180);
-      if (name === 'Publications') { sheet.setColumnWidth(1,280); sheet.setColumnWidth(2,450); sheet.setColumnWidth(5,450); }
+      if (!sheet.getLastRow()) {
+        sheet.getRange(1,1,1,headers.length).setValues([headers]);
+        sheet.setFrozenRows(1);
+        sheet.getRange(1,1,1,headers.length).setFontWeight('bold').setBackground('#e8edf3').setWrap(true);
+        sheet.setColumnWidths(1,headers.length,180);
+        if (name === 'Publications') { sheet.setColumnWidth(1,280); sheet.setColumnWidth(2,450); sheet.setColumnWidth(5,450); }
+      }
     });
     if (!pubActivityContext_) pubStartActivity_('Initialization');
     const old = new Map(pubRows_('ScanStatus').map(r => [r[0],r]));
@@ -140,7 +173,7 @@ function pubProviderWait_(platform, states, now) {
     // Persist cooldown in the existing attempt count and precise last-attempt timestamp.
     const delay = Math.min(86400000,60000 * Math.pow(2,Math.min(11,Math.max(0,Number(row[7])-1))));
     return Math.max(wait,new Date(row[8]).getTime() + delay - now);
-  },0);
+  },Math.max(0,pubProviderDeadline_(platform)-now));
 }
 function pubCollectionWait_(row, states, now) {
   const retry = row[4] === 'Retry' ? Math.max(0,new Date(row[8]).getTime() + 60000 - now) : 0;
@@ -194,13 +227,24 @@ function pubContinuePublicationCollection_() {
       if (row[1] !== source.memberId || row[2] !== source.platform || row[3] !== source.url) throw new Error('Catalog changed; run initializePublications');
       if (['Complete','Blocked','Error','Partial'].includes(row[4])) continue;
       if (pubCollectionWait_(row,states,Date.now()) > 0) continue;
+      pubCheckTaskStop_();
       while (Date.now() - started < ASRI_PUB.BUDGET_MS - 20000) {
+        pubCheckTaskStop_();
         pubProgress_('Collection','ScanStatus!' + (index+2),source.id + ' · ' + source.memberName + ' · ' + source.platform + '; cursor: ' + (asriUnliteral_(row[5]) || 'First page'),true);
-        let page, incoming;
-        try { page = pubAcquirePage_(source,asriUnliteral_(row[5])); incoming = page.items.filter(pubInScope_).map(p => pubNormalize_(p,source)); }
+        let page, incoming, oversized = [];
+        try {
+          page = pubAcquirePage_(source,asriUnliteral_(row[5]));
+          incoming = page.items.filter(p => pubInScope_(p) && pubMemberPublicationAllowed_(source.memberId,p)).map(p => pubNormalize_(p,source));
+          incoming = incoming.filter(p => {
+            const fields = pubToRow_(p).map((value,index) => ({field:ASRI_PUB.HEADERS.PublicationData[index],characters:String(value == null ? '' : value).length})).filter(field => field.characters > 49000);
+            if (!fields.length) return true;
+            oversized.push({doi:p.doi || p.key,fields}); return false;
+          });
+        }
         catch (error) {
+          if (error.publicationStopped) throw error;
           row[7] = Number(row[7]) + 1; row[8] = new Date(); row[9] = error.message;
-          row[4] = error.blocked ? 'Blocked' : pubRateLimitedRow_(row) || error.retryable && row[7] < 3 ? 'Retry' : 'Error';
+          row[4] = error.blocked ? 'Blocked' : error.deferred || pubRateLimitedRow_(row) || error.retryable && row[7] < 3 ? 'Retry' : 'Error';
           pubWrite_('ScanStatus',states);
           pubDebug_('WARN','SourceFailed',source,{status:row[4],cursor:asriUnliteral_(row[5]),attempts:row[7],message:error.message});
           break;
@@ -208,6 +252,13 @@ function pubContinuePublicationCollection_() {
         // Persist data before cursor. If interrupted, replaying the page only merges records.
         publications = pubUpsert_(publications,incoming);
         pubWrite_('PublicationData',publications.map(pubToRow_));
+        if (oversized.length) {
+          row[4] = 'Blocked'; row[7] = Number(row[7]) + 1; row[8] = new Date();
+          row[9] = 'Workbook cell capacity requires founder storage decision; ' + incoming.length + ' valid records saved; ' + JSON.stringify(oversized) + '; cursor and completed count retained for safe replay';
+          pubWrite_('ScanStatus',states); pages++;
+          pubDebug_('WARN','OversizedPublicationHeld',source,{cursor:asriUnliteral_(row[5]),saved:incoming.length,oversized,storedPublications:publications.length});
+          break;
+        }
         const previous = String(row[5]); row[5] = page.next || '';
         if (row[5] && row[5] === previous) throw new Error('Repeated publication cursor; stopping safely');
         row[4] = page.partial ? 'Partial' : page.complete ? 'Complete' : 'Collecting';
@@ -232,42 +283,76 @@ function pubContinuePublicationCollection_() {
   } finally { lock.releaseLock(); }
 }
 function enrichPublicationMetadata() { return pubLoggedRun_('enrichPublicationMetadata','Enrichment',pubEnrichPublicationMetadata_); }
-function pubEnrichPublicationMetadata_(manual = false) {
+function pubEnrichPublicationMetadata_(manual = false, standalone = false) {
   const lock = pubOperationLock_(1000);
   const started = Date.now();
+  let publications, processed = 0;
   try {
     if (!ASRI_PUB.ENRICHMENT_ENABLED && !manual) {
       pubRecordScope_();
       return {processed:0,pending:false,disabled:true};
     }
-    if (pubRows_('ScanStatus').some(r => ['Pending','Collecting','Retry'].includes(r[4]))) throw new Error('Finish collection attempts before enrichment/classification');
-    const publications = pubRows_('PublicationData').map(pubFromRow_); let processed = 0;
+    if (!manual && pubRows_('ScanStatus').some(r => ['Pending','Collecting','Retry'].includes(r[4]))) throw new Error('Finish collection attempts before enrichment/classification');
+    publications = pubRows_('PublicationData').map(pubFromRow_);
     for (let i=0;i<publications.length;i++) {
-      const p = publications[i]; if (!pubInScope_(p) || p.enriched) continue;
+      const p = publications[i]; if (!pubInScope_(p) || !pubHasVerifiedAssociation_(p) || p.enriched) continue;
+      pubCheckTaskStop_();
       if (Date.now()-started >= ASRI_PUB.BUDGET_MS-15000) break;
       pubProgress_('Enrichment','PublicationData!' + (i+2),p.doi || p.key,true);
       if (p.doi && p.abstract && p.authors.length && p.venue && p.type !== 'Unknown' && p.date.length >= 7 && !/truncated|unavailable|abbreviated/.test(p.note)) { p.enriched = true; processed++; continue; }
       if (p.doi) {
-        try { publications[i] = pubCrossref_(p); }
+        const metadataProvider = /^10\.48550\/arxiv\.\d{4}\.\d{4,5}$/i.test(p.doi) ? 'arXiv' : 'Crossref';
+        const wait = Math.max(0,pubProviderDeadline_(metadataProvider)-Date.now());
+        if (wait) { pubWrite_('PublicationData',publications.map(pubToRow_)); return {processed,pending:true,nextDelayMs:wait}; }
+        try {
+          if (metadataProvider === 'arXiv') { pubArxivMetadata_(p); p.enriched = true; }
+          else publications[i] = pubCrossref_(p);
+        }
         catch (error) {
-          pubDebug_('WARN','EnrichmentFailed',{doi:p.doi,platform:'Crossref'},{message:error.message,retryable:!!error.retryable});
-          p.note = pubUnique_([p.note,'Crossref: ' + error.message]).join('; ');
+          if (error.publicationStopped) throw error;
+          pubDebug_('WARN','EnrichmentFailed',{doi:p.doi,platform:metadataProvider},{message:error.message,retryable:!!error.retryable});
+          p.note = pubUnique_([p.note,metadataProvider + ': ' + error.message]).join('; ');
           if (error.retryable) {
-            const match = p.note.match(/Crossref retry attempts: (\d+)/), attempts = (match ? Number(match[1]) : 0) + 1;
-            p.note = p.note.replace(/(?:; )?Crossref retry attempts: \d+/, '') + '; Crossref retry attempts: ' + attempts;
-            if (attempts < 3) { pubWrite_('PublicationData',publications.map(pubToRow_)); pubState_(manual ? ASRI_MANUAL_JOB : 'Pipeline phase','Enrichment','Provider throttled; continue later'); return {processed,pending:true}; }
+            const retryPattern = new RegExp(metadataProvider + ' retry attempts: (\\d+)'), match = p.note.match(retryPattern), attempts = (match ? Number(match[1]) : 0) + 1;
+            p.note = p.note.replace(new RegExp('(?:; )?' + metadataProvider + ' retry attempts: \\d+'), '') + '; ' + metadataProvider + ' retry attempts: ' + attempts;
+            if (error.deferred || /HTTP 429$/.test(error.message) || attempts < 3) { pubWrite_('PublicationData',publications.map(pubToRow_)); pubState_(standalone ? 'Enrichment stage' : manual ? ASRI_MANUAL_JOB : 'Pipeline phase','Enrichment','Provider unavailable; continue later'); return {processed,pending:true,nextDelayMs:Math.max(60000,pubProviderDeadline_(metadataProvider)-Date.now())}; }
           }
           p.enriched = true;
         }
         Utilities.sleep(300);
-      } else { p.enriched = true; p.note = pubUnique_([p.note,'No DOI supplied; no fuzzy DOI assigned']).join('; '); }
+      } else {
+        const repository = p.provenance.find(s => s.platform === 'Google Scholar' && /^\d{4}\.\d{4,5}$/.test(s.arxivId || ''));
+        if (repository || PropertiesService.getScriptProperties().getProperty('SERPAPI_API_KEY') && p.provenance.some(s => s.platform === 'Google Scholar')) {
+          const wait = Math.max(0,pubProviderDeadline_(repository ? 'arXiv' : 'Google Scholar')-Date.now());
+          if (wait) { pubWrite_('PublicationData',publications.map(pubToRow_)); return {processed,pending:true,nextDelayMs:wait}; }
+          try { if (repository) pubArxivMetadata_(p,'https://arxiv.org/abs/' + repository.arxivId); else pubSerpScholarMetadata_(p); }
+          catch (error) {
+            if (error.publicationStopped) throw error;
+            pubDebug_('WARN','EnrichmentFailed',{doi:p.key,platform:'Google Scholar'},{message:error.message,retryable:!!error.retryable});
+            if (error.retryable) {
+              const match = p.note.match(/Scholar retry attempts: (\d+)/), attempts = (match ? Number(match[1]) : 0) + 1;
+              p.note = p.note.replace(/(?:; )?Scholar retry attempts: \d+/, '') + '; Scholar retry attempts: ' + attempts;
+              if (error.deferred || /HTTP 429$/.test(error.message) || attempts < 3) {
+                pubDeferProvider_('Google Scholar',60000); pubWrite_('PublicationData',publications.map(pubToRow_));
+                return {processed,pending:true,nextDelayMs:Math.max(60000,pubProviderDeadline_('Google Scholar')-Date.now(),pubProviderDeadline_('arXiv')-Date.now())};
+              }
+            }
+            p.note = pubUnique_([p.note,'Scholar: ' + error.message]).join('; ');
+          }
+        }
+        p.enriched = true; p.note = pubUnique_([p.note,'No DOI supplied; no fuzzy DOI assigned']).join('; ');
+      }
       processed++;
       if (processed % 20 === 0) pubWrite_('PublicationData',publications.map(pubToRow_));
     }
     pubWrite_('PublicationData',publications.map(pubToRow_));
     const pending = pubPendingEnrichment_(publications,manual) > 0;
-    pubState_(manual ? ASRI_MANUAL_JOB : 'Pipeline phase',pending ? 'Enrichment' : manual ? 'Classification' : 'Ready to classify','Missing abstracts/authors remain explicit in stored metadata');
+    pubState_(standalone ? 'Enrichment stage' : manual ? ASRI_MANUAL_JOB : 'Pipeline phase',pending ? 'Enrichment' : standalone ? 'Completed' : manual ? 'Classification' : 'Ready to classify','Missing abstracts/authors remain explicit in stored metadata');
     return {processed,pending};
+  } catch (error) {
+    // Preserve metadata already fetched before stopping between saved records.
+    if (error.publicationStopped && publications) pubWrite_('PublicationData',publications.map(pubToRow_));
+    throw error;
   } finally { lock.releaseLock(); }
 }
 // Manual snapshots use already stored metadata and never advance the scrape/enrichment phase.
@@ -277,34 +362,39 @@ function pubClassifyAndPublishPublications_(requireComplete = true, manual = fal
   const lock = pubOperationLock_(requireComplete ? 1000 : 30000);
   try {
     const states = pubRows_('ScanStatus'), pendingSources = states.filter(r => ['Pending','Collecting','Retry'].includes(r[4])).length;
-    if (requireComplete && pendingSources) throw new Error('Finish collection attempts before classification');
-    const stored = pubRows_('PublicationData').map(pubFromRow_), publications = stored.filter(pubInScope_);
+    if (requireComplete && pendingSources && !manual) throw new Error('Finish collection attempts before classification');
+    const final = requireComplete && !pendingSources;
+    const stored = pubRows_('PublicationData').map(pubFromRow_);
+    const keys = new Set(); stored.forEach(p => { if (keys.has(p.key)) throw new Error('Duplicate publication key'); keys.add(p.key); });
+    const publications = pubUpsert_([],stored).filter(p => pubInScope_(p) && pubHasVerifiedAssociation_(p));
+    const manualReviews = pubManualReviews_(publications);
     const pendingEnrichment = pubPendingEnrichment_(publications,manual || pubManualJobActive_());
     if (requireComplete && pendingEnrichment) throw new Error('Finish enrichment before classification');
-    const keys = new Set(); publications.forEach(p => { if (keys.has(p.key)) throw new Error('Duplicate publication key'); keys.add(p.key); });
     const rowByKey = new Map(stored.map((publication,index) => [publication.key,index+2]));
     const decisions = publications.map((publication,index) => {
+      pubCheckTaskStop_();
       pubProgress_('Classification','PublicationData!' + rowByKey.get(publication.key),publication.doi || publication.key,index === 0 || index === publications.length-1);
-      return pubSpaceDecision_(publication);
+      return pubSpaceDecision_(publication,manualReviews.notes[index]);
     }), now = formatAsriTimestamp();
     pubWrite_('Classification',publications.map((p,i) => [p.key,decisions[i].value,decisions[i].evidence,decisions[i].version,now]));
     // Preserve stored name separators: adding spaces can push a valid full list beyond the cell limit.
-    pubWrite_('Publications',publications.map((p,i) => [pubNameCell_(p.members),p.title,p.link,p.date,pubNameCell_(p.authors),p.venue,p.doi,p.type,decisions[i].value]));
+    pubWrite_('Publications',publications.map((p,i) => [pubNameCell_(p.members),p.title,p.link,p.date,pubAuthorsCell_(p),p.venue,p.doi,p.type,decisions[i].value]),manualReviews);
     const incomplete = states.filter(r => r[4] !== 'Complete').length, spaceRelated = decisions.filter(d => d.value === 'Yes').length;
     pubRecordScope_();
-    pubState_('Deferred publications',stored.length - publications.length,'Stored history outside active publication year; excluded from Publications and Classification');
-    pubState_('Classification status',requireComplete ? 'Final' : 'Snapshot',pendingSources + ' unfinished sources; ' + pendingEnrichment + ' publications awaiting enrichment; ' + incomplete + ' sources with incomplete coverage');
+    pubState_('Deferred publications',stored.length - publications.length,'Stored history outside active publication year or with contradicted member identity; excluded from Publications and Classification');
+    pubState_('Classification status',final ? 'Final' : 'Snapshot',pendingSources + ' unfinished sources; ' + pendingEnrichment + ' publications awaiting enrichment; ' + incomplete + ' sources with incomplete coverage');
     pubState_('Last classification',now,publications.length + ' publications; ' + spaceRelated + ' space related; title/abstract rules');
     // Both manual snapshots and final classification report newly relevant articles.
-    pubQueueNewsletter_(publications,decisions,{incomplete,snapshot:!requireComplete,pendingSources,pendingEnrichment,
+    pubCheckTaskStop_();
+    pubQueueNewsletter_(publications,decisions,{incomplete,snapshot:!final,pendingSources,pendingEnrichment,
       enrichment:ASRI_PUB.ENRICHMENT_ENABLED || manual || pubManualJobActive_()});
-    if (requireComplete) {
+    if (final) {
       pubState_('Pipeline phase','Published',incomplete ? 'Collected results classified; ' + incomplete + ' catalog sources have incomplete coverage' : 'Catalog scan completed and collected publications classified');
       pubState_('Published at',now,publications.length + ' publications; ' + spaceRelated + ' space related');
-      if (manual) pubState_(ASRI_MANUAL_JOB,'Completed',publications.length + ' publications classified at ' + now);
     }
+    if (manual) pubState_(ASRI_MANUAL_JOB,'Completed',publications.length + ' existing publications classified at ' + now + (final ? '' : '; collection remains incomplete'));
     const newsletter = pubDeliverNewsletter_();
-    return {publications:publications.length,spaceRelated,incomplete,pendingSources,pendingEnrichment,snapshot:!requireComplete,newsletter};
+    return {publications:publications.length,spaceRelated,incomplete,pendingSources,pendingEnrichment,snapshot:!final,newsletter};
   } finally { lock.releaseLock(); }
 }
 function retryIncompleteSources() { return pubLoggedRun_('retryIncompleteSources','Recovery',pubRetryIncompleteSources_); }
@@ -359,15 +449,25 @@ function applyPublicationPolicy() {
   });
 }
 function startPublicationPipeline() {
+  if (pubSelectedTask_()) return startFullPublicationPipeline();
+  pubResumeTasks_();
   pubClearContinuations_();
   return runPublicationPipeline();
 }
 function pubClearContinuations_() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'runPublicationPipeline').forEach(t => ScriptApp.deleteTrigger(t));
 }
-function runPublicationPipeline() { return pubLoggedRun_('runPublicationPipeline','Pipeline',pubRunPublicationPipeline_); }
+function runPublicationPipeline() {
+  const selected = pubSelectedTask_();
+  if (selected) return selected.mode === 'Pipeline' ? runSelectedPublicationTask() : {status:'Paused',message:'A separate stage was selected; full pipeline remains paused.'};
+  return pubLoggedRun_('runPublicationPipeline','Pipeline',pubRunPublicationPipeline_);
+}
 function pubScheduleContinuation_(phase, delayMs = 60000) {
+  const selected = pubSelectedTask_();
+  if (selected) { if (selected.mode === 'Pipeline') pubScheduleSelectedContinuation_(selected.id,delayMs); return; }
+  if (pubStopRequested_()) return;
   ScriptApp.newTrigger('runPublicationPipeline').timeBased().after(delayMs).create();
+  if (pubStopRequested_()) { pubClearContinuations_(); return; }
   pubDebug_('INFO','ContinuationScheduled',null,{phase,delayMs});
 }
 function pubRunPublicationPipeline_() {
@@ -406,10 +506,12 @@ function pubRunPublicationPipeline_() {
     }
     else if (phase === 'Ready to classify') result = classifyAndPublishPublications();
     else throw new Error('Pipeline stopped at ' + phase + '; inspect RunStatus and resume the relevant step');
+    pubCheckTaskStop_();
     phase = pubPipelineState_()[1];
-    if (phase !== 'Published') pubScheduleContinuation_(phase,phase === 'Collection' && result.nextDelayMs || 60000);
+    if (phase !== 'Published') pubScheduleContinuation_(phase,result.nextDelayMs || 60000);
     return {phase,result};
   } catch (error) {
+    if (error.publicationStopped) throw error;
     // A manual snapshot can hold the write lock when a continuation starts. Resume without marking a scrape failure.
     if (error.publicationBusy) {
       pubScheduleContinuation_(phase);
@@ -472,12 +574,15 @@ function pubClearManualContinuations_() {
   ScriptApp.getProjectTriggers().filter(trigger => trigger.getHandlerFunction() === ASRI_MANUAL_HANDLER)
     .forEach(trigger => ScriptApp.deleteTrigger(trigger));
 }
-function pubScheduleManualContinuation_() {
+function pubScheduleManualContinuation_(delayMs = 60000) {
+  if (pubStopRequested_()) return;
   if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === ASRI_MANUAL_HANDLER)) {
-    ScriptApp.newTrigger(ASRI_MANUAL_HANDLER).timeBased().after(60000).create();
+    ScriptApp.newTrigger(ASRI_MANUAL_HANDLER).timeBased().after(Math.max(60000,delayMs)).create();
+    if (pubStopRequested_()) pubClearManualContinuations_();
   }
 }
 function startEnrichmentAndClassification() {
+  pubResumeTasks_();
   return pubLoggedRun_('startEnrichmentAndClassification','Manual start',() => {
     const lock = pubOperationLock_(1000);
     try {
@@ -485,38 +590,35 @@ function startEnrichmentAndClassification() {
         pubScheduleManualContinuation_();
         return {status:'Already started',message:'The current job continues automatically. Its continuation is restored if needed. Check RunStatus.'};
       }
-      const states = pubRows_('ScanStatus');
-      if (!states.length || states.some(row => !['Complete','Blocked','Error','Partial'].includes(row[4]))) {
-        throw new Error('Finish collection attempts before starting enrichment and classification');
-      }
       const publications = pubRows_('PublicationData').map(pubFromRow_), keys = new Set();
       publications.forEach(publication => {
         if (!publication.key || keys.has(publication.key)) throw new Error('Missing or duplicate publication key');
         keys.add(publication.key);
       });
       const pending = pubPendingEnrichment_(publications,true);
-      pubClearContinuations_();
       pubClearManualContinuations_();
       pubState_(ASRI_MANUAL_JOB,'Enrichment',pending + ' saved publications awaiting enrichment; classification follows automatically');
       pubState_('Manual job started',formatAsriTimestamp(),'Only the active publication year; saved enrichment markers are retained');
       pubScheduleManualContinuation_();
-      return {status:'Queued',pending,message:'Starts in about one minute. Enrichment continues in batches, then classification runs automatically. Check RunStatus.'};
+      return {status:'Queued',pending,message:'Starts in about one minute. Enriches existing saved publications only, then classifies them automatically. Unfinished collection does not block this job. Check RunStatus.'};
     } finally { lock.releaseLock(); }
   });
 }
 function runEnrichmentAndClassification() {
+  if (pubSelectedTask_()) return {status:'Inactive',message:'Replaced by the selected stage controller.'};
   return pubLoggedRun_(ASRI_MANUAL_HANDLER,'Enrichment',() => {
     pubClearManualContinuations_();
     if (!pubManualJobActive_()) return {status:'Inactive'};
     try {
       const enrichment = pubEnrichPublicationMetadata_(true);
       if (enrichment.pending) {
-        pubScheduleManualContinuation_();
+        pubScheduleManualContinuation_(enrichment.nextDelayMs || 60000);
         return {status:'Enrichment',...enrichment};
       }
       const classification = pubClassifyAndPublishPublications_(true,true);
       return {status:'Completed',enrichment,classification};
     } catch (error) {
+      if (error.publicationStopped) throw error;
       if (error.publicationBusy) { pubScheduleManualContinuation_(); return {status:'Busy',pending:true}; }
       // A transient Sheets timeout can also prevent writing Error. Retain the checkpoint and retry.
       if (/Service Spreadsheets timed out/i.test(error.message || '')) {

@@ -7,6 +7,26 @@ updated: 2026-09-27
 
 Records confirmed founder choices and implementation decisions for publication collection.
 
+## Current-Data Cleanup Authorized and Applied — 2026-09-27
+
+The founder's **Cleanup** instruction supersedes the earlier instruction to wait before applying duplicate removal. Apply the deployed DOI/title/journal preference to existing stored data and migrate the visible classification/review snapshot without starting processing or mail. The completed migration merges 363 stored rows, leaving 8,294 canonical records and 268 current 2026+ results. Preserve all review text, associated members, author metadata, provenance, absorbed identity aliases, preferred-version completion state and existing delivery history. The deployed recheck reports zero further merges. This releases only the duplicate-cleanup hold; collection remains stopped. Earlier hold statements below are historical.
+
+## Founder Manual Reviews — 2026-09-27
+
+The founder requested reading the new Publications manual-review column and acting on its notes. Explicit `Yes space`/`No space` lines are authoritative classification corrections, with separate evidence and rule version. Other review text stays literal. Preserve annotations by publication identity when results reorder or versions merge; unresolved identity or contradictory classification notes must stop replacement. Add conservative title/abstract terms and only evidenced rendering equivalences, without fuzzy matching or venue-based classification. Targeted classification/link fixes are authorized; the earlier duplicate-removal hold remains active. The founder subsequently explicitly authorized deployment and a duplicate check. Release 0.8.6/library 25 is deployed; the read-only check proposes 363 removals without changing data. The removal hold is still active.
+
+## DOI and Exact-Title Duplicate Rules — 2026-09-27
+
+The founder requires normalized DOI uniqueness, DOI-bearing preference for equal titles, and journal preference when both versions have DOIs. Match titles after case, Unicode and whitespace cleanup; do not use fuzzy similarity. Preserve members, metadata and provenance, including superseded keys/DOIs. Equal evidence uses a stable key tie-break. A university acquisition platform does not demote a record whose actual venue is a journal.
+
+Implementation and deployment are authorized. **Applying cleanup to current workbook data is on hold**, following the subsequent founder instruction. Deployment and the read-only Maintenance preview start no processing, cleanup or mail. Wait for a new founder instruction before applying migration.
+
+## Whole Pipeline and Separate Stages — 2026-09-27
+
+The founder requested independent collection, enrichment and classification controls alongside the whole pipeline. When a stage is chosen while the pipeline is active, **pause the pipeline and run only that stage**. Save the in-flight request and existing progress before switching. Do not automatically resume the pipeline after a separate stage completes. An explicit Run whole pipeline command resumes saved progress. The founder explicitly authorized deployment after implementation and validation. Runtime 0.8.0/library 19 is deployed; [STATUS.md](STATUS.md) owns evidence and remaining live acceptance.
+
+Use durable Script Properties for the selected task and row-specific RunStatus writes for its display. Keep Phase as the worker actually executing, Selected task as the requested mode, and Pipeline phase as the resumable full-flow checkpoint. Separate enrichment uses existing saved data and never classifies; separate classification takes a stored-data snapshot and retains the existing newsletter policy. This decision supersedes the combined saved-data shortcut and automatic pipeline resumption described in earlier sections.
+
 ## Founder Decisions — 2026-09-27
 
 Project name Asri Agent; reuse JobHunter's Apps Script foundation for a non-job scraper. Runtime and storage belong entirely to Asri's Google account. Include documentation. Read sources from Asri Drive, preserving the original workbook and source mapping.
@@ -16,6 +36,16 @@ Collect every member's mapped publication links. Output nine specified bibliogra
 Scraped data belongs in a **new workbook**, separate from the sources workbook. Prefer CLI when possible. The founder approved enabling Asri's Apps Script API after the CLI reported it disabled.
 
 The founder subsequently required **free resources only across the entire Asri project**, including both Apps Script projects, publication providers, classification, storage, logging, monitoring, and future additions. This is a standing constraint, not merely exclusion of paid providers from the initial scope. Follow [PRD.md's free-resource policy](PRD.md#free-resource-policy). No billing activation, payment details, paid subscriptions/credits, paid inference, or trials that later charge are authorized. Verify no-charge access before enabling optional keys or services; quota exhaustion must stop, defer, or use a verified free fallback. Existing Cloud/API setup approval remains subject to this constraint.
+
+## Collection Recovery and Full-Author Overflow — 2026-09-27
+
+The founder approved the prepared deployment and live recovery, including the proposed optional AuthorsOverflow tab with labeled previews, then explicitly authorized sheet updates. Keep original catalog values and stable IDs unchanged. Extend identity through evidenced optional Script Properties mapping. SerpAPI must verify the exact Asri Free entitlement before searches; quotas defer without billing. Store credentials only in Script Properties and the ignored private source file. Large author lists use immutable plain-text chunks with integrity checks and explicit existing-cell references/previews, preserving current column order and complete authors. Existing publication, source, completion and newsletter history remain protected.
+
+## Recovery Hold, Free OpenAlex and Closeout — 2026-09-27
+
+The founder explicitly approved an Asri-owned **free OpenAlex account with no billing or prepaid credits**, then instructed **Keep collection stopped**. The account/key approval permits the verified free setup; it does not override the collection hold. Runtime credentials belong in Script Properties, and private credential files remain Git-ignored. Free-limit requests defer; no payment method, purchase, upgrade or automatic paid fallback is authorized.
+
+The founder subsequently requested **finish** and **PM documentation**. Close the current recovery pass and record its verified results, unresolved issues and owners. Do not mark the broader recovery goal complete: held source scans, missing identity/access evidence and unverified final repository repairs remain. Preserve the operator's selected task and all saved data. A new instruction to continue saved-data recovery does not itself resume source collection; collection or the whole pipeline requires an explicit founder selection. [STATUS.md](STATUS.md#pm-recovery-acceptance-and-handoff--2026-09-27) records PM acceptance; [COLLECTION_RECOVERY.md](COLLECTION_RECOVERY.md) records issue-level evidence and viable deferred alternatives.
 
 ## Implementation Decisions
 
@@ -30,6 +60,14 @@ Use author-specific OpenAlex and Semantic Scholar APIs and attempt public websit
 Use auditable conservative title/abstract rules for the first classifier. Venue/topics cannot establish Yes. This approach can miss unusual terminology; no semantic-model quality claim is made. Classification quality still needs a representative labeled evaluation.
 
 Use one-shot Apps Script continuation triggers for the automatic collection/enrichment/classification pipeline and explicitly started saved-data jobs. They stop on completion or failure; no daily refresh or public deployment is configured. Newsletter retries use separate one-shot triggers under the subsequently requested communication workflow.
+
+## Newsletter Article Gate and Readability — 2026-09-27
+
+The founder requested only articles classified as space related and explicitly authorized deploying all prepared changes. Require 2026+ scope, Yes classification, verified membership and canonical `article` type for newsletter selection. Use the shared provider-type normalization, including explicit proceedings and combined article labels; retain non-article types. Check saved type metadata again on delivery retries. Missing type metadata waits for a future classification refresh, while Sent and Sending history remain protected. Use sans-serif headings, separated article blocks and continuous issue numbering in HTML and plain text. This supersedes the earlier all-types newsletter policy without changing scraper coverage or member flags. Runtime 0.8.4/library 23 and the pinned menu are uploaded and byte-verified.
+
+## Newsletter Eligibility — Superseding Decision, 2026-09-27
+
+The founder's later correction requires **only articles classified as space related** in the newsletter. Runtime 0.8.4/library 23 selects unsent 2026+ publications with **Is space related = Yes** and canonical **Publication Type = article**, and applies the same gate to queued retries. Inactive members remain eligible. Article normalization does not infer type from a title or venue; non-article and unknown types remain outside newsletter eligibility. Preserve Sent and uncertain-delivery history. The numbered sans-serif layout and eligibility repair are deployed with 177 checks and matching runtime/menu readback; email-client visual verification remains open. This supersedes the all-types newsletter policy in the historical decision below. [NEWSLETTER.md](NEWSLETTER.md) owns the current selection and delivery contract.
 
 ## Findings Newsletter — 2026-09-27
 

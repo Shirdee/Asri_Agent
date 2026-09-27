@@ -3,78 +3,263 @@ created: 2026-09-27
 updated: 2026-09-27
 ---
 
-# Asri Publication Setup
+# Asri Publication Architecture
 
-Explains the existing Asri-owned script, CLI upload, execution entrypoints, and optional provider credentials.
+Defines the separate-workbook pipeline, persistence contracts, adapter boundaries, and classification evidence.
 
-## Cost Constraint
+The recovery and full-author storage branches below describe approved runtime 0.7.2/library 17; see [STATUS.md](STATUS.md) for live evidence.
 
-All setup must follow the [free-resource policy](PRD.md#free-resource-policy). Do not activate billing, add payment details, purchase subscriptions/credits, or enable trials that later charge. Verify current no-charge access and quota behavior before enabling any optional provider key or Cloud service. API or Cloud project setup approval does not authorize spending. If a free limit blocks progress, stop, defer within the quota, or retain a verified free fallback and document the limitation.
-
-## Existing Resources
-
-- Output workbook, stored in Asri Drive's ASRI publication scraper folder.
-- Read-only source catalog.
-- Standalone Apps Script, owned by asri-recipient-1@example.invalid.
-
-The bound-script redirect returned a Google account error. A standalone project was created under the verified Asri account instead. It writes only the configured output workbook. No web-app or public API deployment is required.
-
-## Local Git Repository
-
-Asri Agent has an independent local Git repository on `main`. The parent workspace ignores project directories, so ASRI files belong to this repository. The initial commit captures the current source, tests and documentation. No remote is configured yet.
-
-The existing `.gitignore` excludes `.clasp.json`, `.clasprc.json`, environment files, dependencies, coverage and logs. Keep credentials and deployment bindings excluded. Commit and push require a founder request.
-
-## CLI
-
-Use Google's `@google/clasp` package through npx. Credentials are separated from Shir's default profile:
-
-```sh
-npx --yes @google/clasp -A /Users/Shir/.clasprc-asri.json -u asri show-authorized-user
-npx --yes @google/clasp -A /Users/Shir/.clasprc-asri.json -u asri show-file-status
-npx --yes @google/clasp -A /Users/Shir/.clasprc-asri.json -u asri push --force
+```mermaid
+flowchart TD
+  Founder[Founder: maintains ASRI source catalog] --> Catalog[Sources workbook: 51 members and 252 URLs]
+  Operator[Asri operator: selects manual task] --> Menu[Output-bound Asri Agent menu]
+  Menu -->|Pinned runtime library; shared write lock| Script
+  Menu -->|Read execution status for both ASRI projects| Processes[Google Apps Script execution API]
+  Processes -->|Names, states, start times and elapsed time| Monitor[Running-script dialog and execution links]
+  Catalog -->|Read only; stable member/source IDs| Script[Asri Apps Script: paginated collection]
+  Script -->|Author IDs; 2026 or later; all publication types| APIs[OpenAlex and Semantic Scholar APIs]
+  Script -->|Attempt public metadata; record blocks| Sites[Scholar, ResearchGate, CRIS and Scopus]
+  Script -->|Verify Asri Free entitlement and available quota| Serp[SerpAPI: Scholar author and exact citation APIs]
+  Serp -->|Checked profile, member and citation identities| Data
+  Serp -->|Explicit arXiv ID; exact title and author| Repository[Free arXiv metadata API]
+  Repository -->|Full abstract and authors; retain DOI and precise date| Data
+  APIs -->|Filter to 2026 or later; bibliographic metadata| Data[New output workbook: PublicationData]
+  Sites -->|Filter to 2026 or later; available metadata and provenance| Data
+  Script -->|Cursors, attempts and errors| Scan[New output workbook: ScanStatus]
+  Data -->|Normalize DOI; merge members| Merge[One stored record per DOI]
+  Catalog -->|Member IDs and names| Searches[51 generated Crossref author searches]
+  Searches -->|Free API; matching author name and Technion affiliation| Script
+  Identities[Optional map: verified stable member IDs, aliases and ORCIDs] -->|Append searches; preserve original cursor URLs| Searches
+  Identities -->|Conservative profile and publication identity checks| Script
+  Script -->|Oversized field; save other records; retain cursor| Held[Explicit block: founder storage decision required]
+  Merge -->|Existing history retained; outside active year| HistoryData[Older and undated publications: deferred]
+  Menu -->|Run enrichment only; pause pipeline| Enrich[Exact-DOI metadata; bounded selected-task continuations]
+  Data -->|Scraping finished; unfinished in-scope metadata| Enrich
+  Enrich -->|Persist details and completion markers| Data
+  Enrich -->|Whole pipeline only: enrichment finished| Classify
+  Data -->|Scraping and enrichment finished; 2026 or later| Classify[Title/abstract rules; ambiguity No]
+  Manual[Founder: run classifyAvailablePublications] -->|Request current stored snapshot| Classify
+  Data -->|Stored title/abstract for manual snapshot| Classify
+  Classify --> Evidence[Classification: decision and evidence]
+  Classify --> Output[Publications: nine requested columns]
+  Classify -->|Snapshot and final: unsent 2026+ Yes articles| Newsletter[ASRI Scraper Logs: NewsletterDelivery queue and identity history]
+  Newsletter -->|Asri account; free quota; persisted batch| Mail[MailApp: HTML and plain-text newsletter to Asri itself]
+  Mail -->|Receipt state and failures| Run
+  Script -->|Progress and coverage| Run[RunStatus]
+  Classify -->|Snapshot or Final; counts and timestamp| Run
+  Script -->|Timestamp, run ID and invocation result| History[ASRI Scraper Logs: Runs tab]
+  Script -->|Saved pages, retries and source errors| Debug[ASRI Scraper Logs: Debug tab]
+  Script -->|One-shot continuation until completion/error| Resume[Apps Script execution resumes]
+  Resume --> Script
 ```
 
-Run these from the project root. `.clasp.json` is a local ignored binding to the new Asri script. `.claspignore` permits only Apps Script source and manifest. Credentials remain outside the project and are never committed. The founder explicitly approved enabling Asri's Apps Script API; other accounts remain unchanged.
+## Selected Stage Controller
 
-`push --force` accepts replacement of this new project's manifest. It does not mean Git push and does not publish a web endpoint. Do not use these commands against JobHunter or any other project's binding.
+Runtime 0.8.0/library 19 uses `21_StageControl.gs` for four public starts and `runSelectedPublicationTask` for bounded continuations. The bound menu forwards this worker into the pinned runtime. A short user control lock serializes operator selections separately from the data writer lock. A new selection changes the cancellation epoch, saves `{id, mode, status}` in Script Properties and replaces owned ASRI continuations. An active older worker saves its current request before observing the changed epoch. Every status update compares the selected ID, so an old worker cannot replace a newer task. Trigger creation also checks the current ID after creation and deletes only an obsolete trigger.
 
-## Import and Recovery
+RunStatus updates write only the target key row. Selected task/status are human-readable mirrors; Script Properties remain authoritative if a stale older deployment rewrites display cells. Phase records the current worker, while Pipeline phase retains the full-flow checkpoint. Separate collection and enrichment leave the next phase untouched; classification reads stored metadata and publishes a Snapshot. A separate task completes without resuming the full pipeline. Pipeline mode reuses existing collection, enrichment, strict final classification and newsletter behavior.
 
-The output workbook now has an **Asri Agent** menu for manual tasks and execution status. Reload the workbook in a desktop browser. See [MANUAL_TASKS.md](MANUAL_TASKS.md) for actions, first-use authorization, and the separate bound-menu upload procedure.
+```mermaid
+flowchart TD
+  User[Asri operator: choose command] --> Control[Runtime: persist selected task and new epoch]
+  Control --> Old[Active worker: save current request and pause]
+  Old --> Saved[Sheets: publications, metadata and source cursors]
+  Control --> Queue[Apps Script: selected continuation after at least one minute]
+  Queue --> Mode{Selected mode}
+  Mode -->|Whole pipeline| Full[Collect, enrich, then classify]
+  Mode -->|Collection only| Collect[Collect saved source progress]
+  Mode -->|Enrichment only| Enrich[Enrich existing unfinished metadata]
+  Mode -->|Classification only| Classify[Classify current stored metadata]
+  Saved --> Collect
+  Saved --> Enrich
+  Saved --> Classify
+  Collect --> Done[Selected task Completed: pipeline stays paused]
+  Enrich --> Done
+  Classify --> Done
+  Full --> Published[Final results and existing newsletter policy]
+  Classify --> Snapshot[Snapshot results and existing newsletter policy]
+  Control --> Status[RunStatus: selected task and active worker displayed separately]
+```
 
-Inline monitoring uses Cloud project `REPLACE_WITH_GOOGLE_PROJECT_REF` (`REPLACE_WITH_GOOGLE_PROJECT_REF`) with Apps Script API enabled and no billing account linked. Only the bound menu uses this standard Cloud project. OAuth is External / Testing with Asri as its sole test user; testing authorization can require renewal after seven days. Keep billing disabled and retain dashboard links when quota or authorization prevents lookup. [Manual monitoring setup](MANUAL_TASKS.md#inline-monitoring-setup) records the verified configuration and limits.
+The legacy combined-job helpers remain callable for compatibility. Once a selected task exists, their old continuation returns Inactive; the selected controller owns scheduling. Historical combined-job and orphan-recovery descriptions below apply only to the legacy path.
 
-In the Asri script editor, run `startPublicationPipeline`. Authorize the expected spreadsheet, external-request, and script-trigger permissions as Asri. The pipeline uses temporary one-shot continuation triggers and stops after publication or a pipeline error.
+## Findings Newsletter
 
-The active policy includes publications dated **2026 or later**, with automatic enrichment after scraping and before classification. Choose **Asri Agent > Collect next batch**, or run `startPublicationPipeline`, to start/continue the full background flow. `continuePublicationCollection` remains a single-batch editor helper. On the first collection/pipeline run under changed date queries, old source checkpoints are archived in ASRI Scraper Logs / ScanStatusHistory before sources are requeued with fresh cursors. Stored publication data, completed enrichment and sent history remain intact. `Collection query scope` prevents repeated resets.
+`17_PublicationNewsletter.gs` queues newly relevant publications after either snapshot or final classification, under the existing script lock. NewsletterDelivery lives in ASRI Scraper Logs without changing its established schema. Selection reads verified Members flags without writing the source. Only unsent Yes publications dated 2026+ with canonical type `article` qualify, regardless of member active flag. Provider article labels use the shared type normalization; retries reject non-article or missing type metadata. Exact DOI/provider aliases merge shared publications and suppress repeat articles, including DOI promotion. The first alphabetically active associated member owns each citation when present; otherwise, the first alphabetically associated member. Groups sort by name, ignoring academic prefixes. Detail JSON retains owner, original authors and type; presentation shortens every known author and hyperlinks the quoted title. Missing or known truncated author metadata is labeled and does not block sending. Raw cells and the 11-column ledger schema are preserved. Snapshot/final provenance and actual enrichment context determine message labels. `retryPendingPublicationNewsletter` drains only saved mail and uses independent one-shot triggers, preserving collection state. Before sending, a flushed Sending checkpoint records the batch; success writes Sent, while uncertain results require inbox review instead of automatic resend. Free quota exhaustion defers by 24 hours. See [NEWSLETTER.md](NEWSLETTER.md) for design, all columns, limits, permissions and activation checks.
 
-Runtime 0.6.4/library 14 is uploaded and verified. Rate-limited sources remain queued with provider cooldowns from one minute to 24 hours. The next pipeline/collection invocation requeues old HTTP 429 Error rows without resetting saved cursors, counts or data. Access challenges and HTTP 403 remain explicit coverage gaps.
+## Runtime and Workbook Boundary
 
-`applyPublicationPolicy` only validates saved identities and records the current policy/phase. `focusOn2026Publications` is its compatible legacy name; it no longer disables enrichment. Other editor helpers include `addCrossrefSources`, `initializePublications`, `enrichPublicationMetadata`, both classification actions and `retryIncompleteSources`. Do not reset data or overlap active writers.
+The standalone Asri-owned script opens the catalog by `ASRI_PUB.SOURCE_ID` and output by `ASRI_PUB.OUTPUT_ID`. Catalog access performs reads only. It refuses the sources workbook as an active output context. The source catalog's disabled legacy flags stay unchanged; the founder's full-import instruction explicitly includes all rows.
 
-For the combined job, choose **Asri Agent > Start enrichment and classification**, or run `startEnrichmentAndClassification` in the standalone editor. All collection attempts must have terminal statuses first; blocked/error/partial coverage is allowed and remains disclosed. The command validates saved identities, reports Queued, then schedules enrichment after at least one minute. `runEnrichmentAndClassification` continues bounded batches and classifies automatically when enrichment finishes. Inspect RunStatus's `Manual enrichment and classification` row for Enrichment, Classification, Completed, or Error. A repeated active start does not create another job. Fix a reported fatal error before starting again; saved enrichment markers are retained. Automatic enrichment follows the same ordering in the normal scraping flow.
+Publication runtime lives in `10_PublicationModel.gs` through `22_ExactAbstractRecovery.gs` and reuses literal-safe text/hash helpers. Older generic JSON/RSS modules remain as the original template; they are not called by the publication pipeline and their optional daily trigger functions are not installed.
 
-After fixing the cause of `Pipeline phase = Error`, run `resumePublicationPipeline` in the standalone script editor. It validates saved source states and publication rows under the runtime lock, preserves the previous error in RunStatus, and derives Collection, Enrichment, or Ready to classify from saved cursors and enrichment markers. It then runs that phase and restores one-shot continuations. It refuses active phases, malformed stored data, and concurrent writers. This recovery entrypoint does not reset source attempts, cursors, collected records, or completed enrichment.
+The output-bound menu delegates manual actions to a verified version of the standalone runtime as an Apps Script library. Locks and script properties are created inside that library and remain shared with runtime calls. The four stage commands queue the selected controller after at least one minute; the bound project forwards its continuation into the library. The separate status viewer reads Google's execution API for the standalone and bound projects; unavailable API results never imply idle. See [MANUAL_TASKS.md](MANUAL_TASKS.md).
 
-Inspect RunStatus for active Phase, Current row and Last update. Pipeline phase records the saved next step, including while Phase is NA. Inspect ScanStatus for every URL. Run `classifyAvailablePublications` to fill Publications and Classification from currently stored records at any phase. Select this function in the Asri Apps Script editor and click Run. Each run replaces both result tabs with the current snapshot, including refreshed evidence, merged members, and promoted DOIs. RunStatus records `Classification status = Snapshot`, the classification timestamp, and unfinished-source/enrichment counts. This action leaves PublicationData, ScanStatus, the pipeline phase, and its triggers intact.
+## Publication and Log Tabs
 
-On-demand classification waits up to 30 seconds for the write lock. If another invocation still holds it, retry after that invocation completes. An automatic continuation that encounters a busy lock schedules another one-shot continuation without changing phase or cursors. The default pipeline calls `classifyAndPublishPublications` after collection attempts and in-scope enrichment finish. Strict final classification refuses any pending enrichment and records `Classification status = Final` only after unfinished work completes. Blocked sources remain a coverage gap even for Final results. No permanent daily trigger is configured.
+| Tab | Data contract |
+|---|---|
+| Publications | Exactly the nine requested result columns; on-demand snapshot or automatic final results after collection/enrichment |
+| PublicationData | Key, member IDs/names, title, link, date, full available authors, venue, DOI, type, abstract, provenance, enrichment marker, metadata note |
+| AuthorsOverflow | Optional immutable full-list chunks: publication key, list hash, chunk number, plain author names and total author count; verified before a referencing row persists |
+| Classification | Publication key, Yes/No, evidence, rule version, classification timestamp |
+| ScanStatus | Source/member IDs, platform/URL, status, next cursor, collected item count, attempts, timestamp, detail |
+| RunStatus | Live Phase, Current row and Last update; durable Pipeline phase; coverage, counts and historical operating notes |
+| Flow & Commands | Editable guide with automatic and manual flows, menu descriptions, and progress references |
+| ScanStatusHistory (ASRI Scraper Logs) | Previous date scope, archived local time, source ID and full JSON ScanStatus checkpoint; initialized or created on the first archive write |
+| NewsletterDelivery (ASRI Scraper Logs) | Queue and sent identity history; created by initialization or first classification |
 
-Member/author name cells use plain text, one name per line; no JSON brackets/quotes are written. `cleanPublicationNames` can migrate legacy PublicationData name cells without changing other columns or scan cursors. It waits up to 30 seconds for the publication lock, then reports an active operation instead of overwriting concurrent work. Normal future persistence also writes all stored names in the new format.
+Operating timestamps display `dd/mm/yy HH:mm` in `Asia/Jerusalem`. ScanStatus stores its attempt timestamp as a native date with that cell format, retaining precise retry timing. Other operating timestamp cells use literal minute text; provider publication dates retain their original precision.
 
-Optional provider keys belong in **Apps Script project properties**, never Sheet cells or source code: `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `SCOPUS_API_KEY`. Enable a key only after documenting that its configured entitlement and quota behavior incur no charges. The adapters attempt keyless OpenAlex and Semantic Scholar requests; either can throttle, and an adapter's existence does not verify current provider pricing or access. Scopus author search needs an API key and access rights; if that access requires payment or cannot be verified as no-charge, leave the key unset and report blocked/partial coverage. Do not create paid subscriptions or bypass website challenges to complete a scan.
+Each nonblank DOI normalizes to lowercase without a URL/doi prefix and forms the identity key. Duplicate discoveries merge member associations and source provenance. Without DOI, provider ID establishes identity; records are not merged by ambiguous title similarity. DOI promotion reconciles the same provider ID. Full authors and abstracts are stored without silent truncation. Approved full-author overflow storage handles large author lists; other fields exceeding the Sheets cell limit stop persistence explicitly.
 
-## Run Logs
+The founder approved optional AuthorsOverflow storage on 27 September 2026. Lists exceeding the 49,000-character author-cell guard are split into plain-text chunks of at most 40,000 characters, keyed by publication identity and SHA-256 of the complete newline-separated list. Immutable chunks persist and flush before any referencing publication/result/newsletter row. Existing author cells show an explicit preview with key/hash/count; readers reconstruct all names and check contiguous chunks, count and hash, refusing missing or damaged data. Old list versions remain stored. Existing tab column order and newsletter delivery history are preserved. Oversized non-author fields remain isolated with the source cursor/count retained for replay. Three proved wrong author matches remain stored with notes; active results exclude them without deleting associations/history. Known merged OpenAlex profiles require publication-level evidence; exclusions use exact IDs, never fuzzy titles.
 
-[Logging guide](LOGGING.md) lists the single ASRI Scraper Logs workbook and its Runs, Debug, ScanStatusHistory and NewsletterDelivery tabs and debugging steps. `verifyPublicationLogging` checks both schemas and appends verification events without fetching publications or resetting collection. Logging uses the existing spreadsheet permission.
+Dates remain text at provider precision. Provider metadata can be missing or abbreviated; metadata notes disclose missing/truncated authors and unsuccessful enrichment. Complete-looking fields are provider metadata, not independent publisher verification.
 
-## Adding Crossref Searches
+PublicationData's Member names and ordinary Authors cells contain plain text with one name per line; oversized Authors cells carry an explicit full-list reference and labeled preview. Single names have no brackets or serialization quotes. The reader accepts both earlier JSON arrays and the plain-text format, so existing rows and subsequent collections retain member/author associations. Commas, semicolons, apostrophes, and quoted nicknames inside a name remain intact. Member IDs and structured provenance retain their machine-readable representation.
 
-Runtime 0.3.0 generates one Crossref search for every member. Run `addCrossrefSources` once in the standalone editor after upload; it appends missing search states, preserves all original scan progress and publications, returns the pipeline to Collection, and schedules a one-shot continuation if none exists. Repeated setup does not duplicate sources or reset their cursors. Automatic pipeline invocations also reconcile these searches. Search completion remains Partial because matching-author affiliation/name metadata limits coverage. No API key or paid resource is used.
+Scholar provenance may additionally carry a validated `arxivId` from its explicit listing reference. Repository metadata appends its own exact arXiv provenance entry, preserving prior entries. The optional identity map lives in Script Properties and the public configuration file; original Members/Sources rows and all established tab schemas remain unchanged. Raw full author lists recovered from metadata are protected against later known truncated provider refreshes.
 
-## Findings Newsletter Activation
+## Collection and Recovery
 
-Both classification actions now queue and send newly relevant publications from 2026 onward to `asri-recipient-1@example.invalid`; snapshot messages explicitly identify their processing state. The first message includes the unsent relevant backlog. Email delivery uses free MailApp and the NewsletterDelivery tab in ASRI Scraper Logs. Stored history and sent markers are preserved. The automatic flow enriches after collection, before final classification; broader date queries archive old scan checkpoints before restarting searches.
+Runtime 0.7.1 uses SerpAPI for configured Scholar author profiles and exact stored citation metadata. Every search checks the Asri Free entitlement; hourly/monthly exhaustion defers through provider properties. It reconstructs numeric pagination requests, checks profile/citation identity, retains date-frontier cursors and keeps Scholar coverage Partial. Exact arXiv references provide a free metadata fallback at three-second spacing. Durable HTTP Retry-After/reset cooldowns apply to collection and enrichment. Crossref HTTP 429 metadata stays pending beyond three attempts; other transient metadata failures remain bounded. Recovery retains completed work and delivery history. See [COLLECTION_RECOVERY.md](COLLECTION_RECOVERY.md) for implementation and provider/live evidence boundaries.
 
-Both runtime and bound-menu manifests add `script.send_mail` and `userinfo.email`. The combined upload is already verified with the bound menu pinned to immutable runtime version **14**. Authorize the added permissions under Asri when choosing the intended action; do not upload again merely to activate mail. The mail sender checks the effective account and does not read the inbox. If mail authorization is unavailable, relevant articles remain Pending with `Newsletter = Needs authorization`. After authorizing, run `retryPendingPublicationNewsletter` to deliver a previously queued backlog without starting collection, enrichment, or classification. See [NEWSLETTER.md](NEWSLETTER.md) for quotas, interrupted-send recovery, design preview, and verification gaps. Future runtime changes still require upload verification, a new immutable version, and an updated menu binding.
+OpenAlex removes catalog article-only filters and pages author works using cursors at 100 records/page. Semantic Scholar pages author papers using continuation offsets. Scholar parses supported public author listings. CRIS/ResearchGate accept structured public article metadata; website results without proven exhaustive coverage remain Partial or Blocked. Scopus can use author search with an explicitly configured API key; unauthenticated dynamic pages never count as complete bibliographies.
+
+Each page persists publication data before its cursor. Replaying after interruption merges identities safely. HTTP 401/403 and access challenges are blocked. In runtime 0.6.4, HTTP 429 stays Retry without a three-attempt cutoff. A provider-wide cooldown doubles from one minute to a maximum of 24 hours, using the existing attempt count and precise Last attempt timestamp. Other providers keep collecting; untouched profiles on the throttled provider remain Pending. Collection continuations wait until the earliest useful retry when every remaining source is cooling down. HTTP 5xx retains the three-failure stop. Storage failures propagate. Script locks prevent simultaneous writes. A 180-second budget leaves a persistence reserve.
+
+Runtime 0.6.4 also requeues old source Error rows whose Detail ends in HTTP 429. It preserves saved cursors, counts, timestamps and publications, and returns the pipeline to Collection before enrichment/classification. A fatal Pipeline phase = Error still requires explicit recovery. This change includes every existing catalog link within the unchanged 2026+ policy; inaccessible websites remain coverage gaps. Runtime 0.6.4/library 14 is uploaded and verified; live recovery and full collection completion remain unverified.
+
+After every source has a terminal attempt status, the normal pipeline enters Enrichment automatically. Exact-DOI metadata processing resumes in bounded batches and preserves completed markers; older and undated records are deferred. Final classification cannot run until eligible enrichment finishes. Classification uses stored title/abstract evidence; venue and provider topic labels are ignored. Provider failures remain explicit metadata limitations. Optional snapshots can still classify currently available metadata before final completion.
+
+`startFullPublicationPipeline` queues the selected controller after at least one minute; the worker runs the saved phase and schedules another bounded continuation when work remains. The legacy `startPublicationPipeline` routes into selected-task control once a selected task exists. It does not establish a daily refresh. Continuation triggers stop when Published or Error. Collection coverage remains Partial when any source is blocked, failed, partial, or unfinished.
+
+## Manual Enrichment and Classification — Legacy Compatibility
+
+`startEnrichmentAndClassification` validates existing stored identities under the shared lock, independently of unfinished collection, then queues `runEnrichmentAndClassification` after at least one minute. RunStatus's `Manual enrichment and classification` row records Enrichment, Classification, Completed, Stopped, or Error separately from Pipeline phase. Repeated starts retain one queued continuation. Each batch enriches only unfinished 2026 and later records; complete markers and deferred history remain intact. Retryable Crossref errors persist attempt counts and continue later; after three attempts the metadata limitation is retained. Busy locks reschedule; other errors stop the job. Classification waits for all saved in-scope enrichment markers, updates both result tabs, and completes the job. With unfinished sources it is Snapshot and preserves Pipeline phase; otherwise it is Final. The job never acquires source pages or changes ScanStatus. Existing collection continuations remain scheduled and yield while the manual job is active. The manual command remains an optional shortcut for saved metadata.
+
+```mermaid
+flowchart LR
+  Founder[Founder: choose Start enrichment and classification] -->|Existing saved records; collection may remain unfinished| Queue[Runtime: validate and queue job]
+  Queue -->|After at least one minute| Batch[Runtime: enrich unfinished 2026 and later metadata]
+  Batch -->|Exact DOI; free API| Crossref[Crossref metadata]
+  Crossref -->|Metadata or explicit limitation| Saved[PublicationData: persist markers and details]
+  Saved -->|More work or retry| Batch
+  Saved -->|Enrichment finished| Classify[Runtime: classify title and abstract]
+  Classify --> Results[Publications and Classification: Snapshot during collection; otherwise Final]
+  Results --> Status[RunStatus: job Completed]
+```
+
+## Stop and Resume Tasks
+
+`stopAllPublicationTasks` sets a shared durable stop flag without waiting for the writer lock and removes ASRI continuation triggers visible in the current project. The bound menu also removes its own continuations. Collection persists the current page before its next stop check; enrichment saves fetched metadata before exiting. New provider calls, classification work and newsletter sends check cancellation. A send already in flight retains its Sent receipt. Scheduling checks cancellation before and after trigger creation. Late workers return Stopped without processing.
+
+RunStatus records Tasks Stopped and stops an active manual job without replacing Pipeline phase or clearing PublicationData, ScanStatus or NewsletterDelivery. Explicit stage selections clear the flag under the short control lock and change the epoch; an old worker saves its in-flight work and exits before the new writer proceeds. Cancellation is cooperative; it cannot terminate an in-flight service call. Local regressions verify concurrent-stop boundaries. Runtime 0.8.0/library 19 is uploaded and source-verified; live execution remains unverified.
+
+```mermaid
+flowchart LR
+  Operator[Founder: Stop all tasks] -->|Stop request| Control[Runtime: shared stop flag]
+  Operator -->|Delete bound continuations| Bound[Workbook menu project]
+  Control -->|Delete runtime continuations| Triggers[Runtime project]
+  Control -->|Stop before next work item| Worker[Active ASRI worker]
+  Worker -->|Save page, metadata or email receipt| Saved[Existing data and checkpoints]
+  Saved --> Status[RunStatus: Stopped; pipeline checkpoint retained]
+  Restart[Founder: explicit stage or pipeline start] -->|Control lock; new epoch; clear stop flag| Resume[Continue saved progress]
+```
+
+## On-Demand Classification
+
+Publications member-name and full-author cells use the same one-name-per-line serializer as PublicationData. Keeping newline separators preserves complete lists without increasing their length; joining a near-limit author list with semicolon-space separators can exceed the 49,000-character write guard. Oversized full author lists use the approved integrity-checked overflow reference and explicit preview; other oversized cells fail explicitly.
+
+`classifyAvailablePublications` applies the existing classifier to currently stored records on demand, before or after enrichment. It rebuilds Publications and Classification under the write lock without changing PublicationData, source cursors, Pipeline phase, or collection/manual-job continuation triggers. Newsletter queue and delivery can create their own independent triggers. RunStatus labels results Snapshot, with unfinished-source/enrichment counts and a classification timestamp. Snapshot decisions can change when later metadata establishes explicit space relevance. Strict `classifyAndPublishPublications` requires completed collection attempts and any enabled or active manual enrichment, labels results Final, and advances Pipeline phase to Published. Final describes processing completion, not exhaustive provider coverage or independently validated classification accuracy.
+
+Pipeline phase operations tag lock contention separately from failures. A busy continuation schedules another one-shot invocation and preserves phase/cursors, allowing a manual classification snapshot to finish safely. Other runtime failures still stop the pipeline at Error.
+
+After fixing a runtime failure, the founder can run `resumePublicationPipeline` in the standalone editor. Under the shared lock it validates stored publication rows and source statuses, retains the original error in RunStatus, and derives the next phase from unfinished-source and enrichment markers. It then resumes the normal pipeline and one-shot continuations without resetting stored records or cursors.
+
+```mermaid
+flowchart TD
+  Founder[Founder: run resumePublicationPipeline after fixing cause] --> Validate[Runtime lock: validate saved rows and source states]
+  Validate -->|Invalid data or active writer| Stop[Keep Error; report recovery failure]
+  Validate -->|Valid saved data| Progress[Read unfinished sources and enrichment markers]
+  Progress -->|Sources unfinished| Collect[Resume Collection from saved cursors]
+  Progress -->|Enrichment unfinished| Enrich[Resume Enrichment; skip completed records]
+  Progress -->|Collection and enrichment finished| Publish[Classify publications dated 2026 or later]
+  Collect --> Continue[Normal one-shot continuations]
+  Enrich --> Continue
+  Publish --> Results[Publications and Classification; Pipeline phase Published]
+```
+
+## Persistent History
+
+The logging wrapper records every publication entrypoint and shares a run ID across nested pipeline phases. Run and debug history use append-only Runs and Debug tabs in one ASRI Scraper Logs workbook in the project folder. Both writers use ASRI_LOG.WORKBOOK_ID. Data/cursors persist before success events. Logging failures remain visible in the Apps Script console and, when the status lock is available, RunStatus. They do not replace scraper errors or cause a cursor reset. See [LOGGING.md](LOGGING.md) for schemas and recovery.
+
+## Crossref Member Discovery
+
+The runtime derives one Crossref source per stored member ID, including members with no profile links. The original Members, Sources and raw catalog tabs remain read-only. Source IDs use `<member-id>-crossref-01`; ScanStatus contains the 252 profile sources plus 51 searches. Reconciliation appends missing Crossref states under the runtime lock and returns Pipeline phase to Collection while retaining stored publication rows, original scan statuses, attempts and cursors. Automatic continuations reconcile before choosing a phase; `addCrossrefSources` provides an explicit setup entrypoint and schedules collection when needed. Catalog profile changes still require normal initialization.
+
+Crossref author queries return broad candidates. Accepted works need a normalized full-name match (case, accents, punctuation and optional middle initials normalized) and Technion affiliation attached to that same author. Academic titles are removed; only aliases explicitly present in the member catalog are recognized. Initial-only authors and another coauthor's affiliation cannot establish membership. Full authors, title, DOI, date precision, venue, type and available abstract use the existing DOI merge and classification pipeline.
+
+Searches use keyless public/polite REST access, `query.author`, `query.affiliation=Technion`, and 100-item offset pages. Offsets survive delayed continuations without expiring cursors; the API's 10,000-offset boundary ends a search with an explicit partial-coverage note. Rejected candidates still advance pagination. Searches remain Partial when exhausted because missing affiliations, name variants, other institutions and non-Crossref publications are excluded. Crossref uses `from-pub-date:2026-01-01` with no upper date limit. OpenAlex uses the corresponding lower-bound date filter; Scopus uses `PUBYEAR > 2025`. Central collection, enrichment and classification guards accept explicit years from 2026 onward. Publication types remain unrestricted for the scraper; newsletter selection has its separate requirements.
+
+## Live Scope Change
+
+`applyPublicationPolicy` validates saved identities and records the current minimum year/enrichment policy without starting processing or changing records/cursors. The legacy `focusOn2026Publications` name forwards to it and cannot restore the superseded pause. When collection or the automatic pipeline next runs under the broader date query, `pubRefreshCollectionScope_` archives old ScanStatus checkpoints in ASRI Scraper Logs / ScanStatusHistory before requeuing sources from fresh cursors. Archive failure stops before clearing source progress. Collection query scope prevents repeated restarts. PublicationData, completed enrichment markers and sent-mail history remain intact. Unknown dates stay deferred.
+
+## Live Run Status
+
+RunStatus keeps `Phase`, `Current row`, and `Last update` together in that order. Phase describes work holding the publication write lock. Collection reports the one-based ScanStatus sheet row, source ID, member, platform and page cursor before each provider request. Classification and enabled enrichment report the original PublicationData sheet row, even after publication-year filtering. Fast classification loops sample updates at most once every five seconds and report the first and final rows. Last update uses the shared Jerusalem formatter.
+
+The former persistent Phase value is migrated to `Pipeline phase` without changing its checkpoint or note. Pipeline routing, retries, recovery and continuations read this durable value. Activity completion or failure clears Phase to `NA`, Current row to `NA`, and Last update to an empty cell. A scheduled continuation does not imply active processing.
+
+Each active operation creates one temporary cleanup check. Normal completion removes it. After cancellation or a hard timeout, the check clears stale activity once the shared write lock becomes available, normally within one minute plus Google's trigger delay. A busy check preserves the running worker's status and schedules one later check. It never starts collection, changes the checkpoint, resets cursors or alters publication data. The bound menu exposes a forwarding handler for checks created by library calls.
+
+```mermaid
+flowchart LR
+  Worker[Runtime or menu operation] -->|Acquire shared write lock| Activity[Phase, Current row, local Last update]
+  Worker -->|Save resumable step| Checkpoint[Pipeline phase]
+  Activity -->|Completion or failure; release lock| Idle[Phase NA; row NA; blank update time]
+  Watchdog[Temporary cleanup check] -->|Lock free after interrupted work| Idle
+  Watchdog -->|Lock held; preserve current status| Later[Retry check after one minute]
+  Later --> Watchdog
+  Checkpoint -->|Next one-shot invocation| Worker
+```
+
+## Interrupted Saved-Job Recovery — Legacy Compatibility
+
+If a full-flow request encounters an active saved-data job, restore a missing job continuation and queue the full pipeline afterward. Report Queued and disclose that source scanning has not occurred during that invocation. Restore missing continuations idempotently on repeated saved-job starts. Transient Google Sheets timeouts retain the manual checkpoint and retry; fatal storage/schema errors stop the saved job. Last attempt changes only after actual source requests.
+
+NewsletterDelivery initialization also handles an existing empty tab left by a timeout between tab creation and header persistence. Initialize only an empty sheet; validate every nonempty sheet strictly before reading or writing ledger records.
+
+```mermaid
+flowchart LR
+  Founder[Founder: Collect next batch] --> Pipeline[Runtime: full-flow request]
+  Pipeline -->|Active saved-data job| Wait[Queued: restore missing job trigger]
+  Wait --> Saved[Runtime: finish saved-data processing]
+  Saved -->|Job settles; queued pipeline resumes| Collect[Runtime: collect sources]
+  Pipeline -->|No active saved-data job| Collect
+  Collect -->|Actual source request and persisted outcome| Scan[ScanStatus: updated Last attempt]
+  Collect --> Enrich[Runtime: enrich metadata]
+  Enrich --> Classify[Runtime: classify and publish]
+```
+
+
+## Exact Saved-Record Recovery
+
+`22_ExactAbstractRecovery.gs` exposes two bounded editor commands without changing the selected task, source cursors, original catalog or completed enrichment markers. `recoverMissingPublicationAbstracts` queries the public, keyless Europe PMC REST API by exact DOI. It accepts an abstract only when DOI, title and a full existing author (including a collective author) agree; punctuation normalization removes only a terminal period, and collective-name normalization removes only an opening “The”. Ambiguous results and unrelated identities remain excluded. `recoverSavedRepositoryMetadata` uses an already stored Scholar arXiv identifier, the exact repository ID, matching title and full author proof. Eleven separately evidenced title pairs account for observed Scholar loss of math text or added spaces around plus signs; the pairs are tied to exact IDs, with no general fuzzy title matching. Saved titles, keys and DOI values remain intact. Both commands save acquired metadata under the writer lock, honor operator cancellation and provider cooldowns, and leave failed/no-result attempts explicit. Neither command schedules collection or classification.
+
+```mermaid
+flowchart LR
+  Operator[ASRI operator: run bounded metadata recovery] --> Saved[PublicationData: stored 2026+ verified candidates]
+  Saved --> DOI[Europe PMC: exact DOI, title and author proof]
+  Saved --> ID[arXiv: stored exact ID, title and author proof]
+  DOI --> Write[ASRI writer lock: save abstract and provenance]
+  ID --> Write
+  Write --> Retain[PublicationData: retain identity, members and completion markers]
+```
+
+
+## Exact Metadata Recovery — Runtime 0.8.3 / Library 22
+
+Use the standalone editor functions `recoverMissingPublicationAbstracts` and `recoverSavedRepositoryMetadata` during an idle writer window. They operate on saved 2026+ records with verified member associations, preserve completed markers and ScanStatus, and do not start collection, classification or mail. Europe PMC needs no credential or account; its [public REST API](https://europepmc.org/RestfulWebService) exposes core metadata and abstracts. arXiv requests retain the required three-second spacing. Repeat a bounded command only when its result has pending work and its provider cooldown has expired; checked failures are recorded to avoid blind repetition. The eleven evidenced rendering pairs are documented in COLLECTION_RECOVERY. Runtime HEAD, immutable library 22 and the bound menu are verified against the isolated release. Enrichment deferred on its SerpAPI free limit before the operator selected Classification; preserve the latest selected task. Do not switch to collection or the whole pipeline without a new founder request.

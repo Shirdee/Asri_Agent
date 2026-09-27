@@ -1,11 +1,12 @@
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Asri Agent')
     .addItem('Initialize publication workbook', 'initializePublications')
-    .addItem('Start full publication import', 'startPublicationPipeline')
-    .addItem('Continue publication collection', 'continuePublicationCollection')
-    .addItem('Enrich DOI metadata', 'enrichPublicationMetadata')
-    .addItem('Classify and publish collected data', 'classifyAndPublishPublications')
+    .addItem('Run whole pipeline', 'startFullPublicationPipeline')
+    .addItem('Run collection only', 'startCollectionOnly')
+    .addItem('Run enrichment only', 'startEnrichmentOnly')
+    .addItem('Run classification only', 'startClassificationOnly')
     .addItem('Retry incomplete sources', 'retryIncompleteSources')
+    .addItem('Stop all tasks', 'stopAllPublicationTasks')
     .addToUi();
 }
 function asriSpreadsheet_() {

@@ -26,8 +26,10 @@ function pubClearActivityChecks_() {
     .forEach(trigger => ScriptApp.deleteTrigger(trigger));
 }
 function pubScheduleActivityCheck_() {
+  if (pubStopRequested_()) return;
   if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === ASRI_ACTIVITY_HANDLER)) {
     ScriptApp.newTrigger(ASRI_ACTIVITY_HANDLER).timeBased().after(60000).create();
+    if (pubStopRequested_()) pubClearActivityChecks_();
   }
 }
 function pubStartActivity_(phase) {
@@ -66,6 +68,7 @@ function refreshPublicationActivity() {
     if (!pubBook_().getSheetByName('RunStatus')) return {active:false};
     pubActivityRange_().setValues([['Phase','NA','No active publication operation'],['Current row','NA',''],['Last update','','']]);
     SpreadsheetApp.flush();
+    pubRecordTaskStop_();
     return {active:false};
   } finally { lock.releaseLock(); }
 }

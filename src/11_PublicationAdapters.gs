@@ -1,15 +1,19 @@
 function pubHttp_(url, provider) {
+  pubCheckTaskStop_();
   const properties = PropertiesService.getScriptProperties();
   const headers = {'User-Agent':'AsriAgent/0.2 (publication metadata collection)'};
   const key = properties.getProperty(provider === 'OpenAlex' ? 'OPENALEX_API_KEY' : provider === 'Semantic Scholar' ? 'SEMANTIC_SCHOLAR_API_KEY' : 'SCOPUS_API_KEY');
   if (key && provider === 'OpenAlex') headers.Authorization = 'Bearer ' + key;
   if (key && provider === 'Semantic Scholar') headers['x-api-key'] = key;
   if (key && provider === 'Scopus') headers['X-ELS-APIKey'] = key;
-  const response = UrlFetchApp.fetch(asriUrl_(url), {muteHttpExceptions:true, followRedirects:true, headers});
+  let response;
+  try { response = UrlFetchApp.fetch(asriUrl_(url), {muteHttpExceptions:true, followRedirects:true, headers}); }
+  catch (_) { const error = new Error(provider + ' request interrupted'); error.retryable = true; throw error; }
   const code = response.getResponseCode(), body = response.getContentText();
   if (code < 200 || code >= 300) {
     const error = new Error(provider + ' HTTP ' + code);
-    error.retryable = code === 429 || code >= 500;
+    error.retryable = code === 429 || code === 408 || code >= 500;
+    if (code === 429 || code === 503) pubDeferProvider_(provider,Math.max(60000,pubResponseDelay_(response)));
     error.blocked = [401,403].includes(code);
     throw error;
   }
@@ -42,14 +46,26 @@ function pubOpenAlexPage_(source, cursor) {
   const url = 'https://api.openalex.org/works?filter=authorships.author.id:' + id + (ASRI_PUB.MIN_PUBLICATION_YEAR ? ',from_publication_date:' + ASRI_PUB.MIN_PUBLICATION_YEAR + '-01-01' : '') + '&per_page=100&cursor=' + encodeURIComponent(cursor || '*');
   const data = JSON.parse(pubHttp_(url, source.platform));
   if (!Array.isArray(data.results) || !data.meta) throw new Error('Unexpected OpenAlex response');
-  const items = data.results.map(w => ({id:w.id, title:w.title || w.display_name, doi:w.doi,
+  const identity = pubMemberIdentity_(source.memberId); let excluded = 0;
+  const accepted = data.results.filter(w => {
+    const authorship = (w.authorships || []).find(a => a.author && a.author.id && a.author.id.toUpperCase().endsWith('/' + id));
+    if (identity.openalexRequireEvidence) {
+      // A known merged author profile needs publication-level evidence; its inferred ORCID is unsafe.
+      const rawOrcid = authorship && String(authorship.raw_orcid || '').replace(/^https?:\/\/orcid.org\//,'');
+      const affiliation = authorship && (authorship.institutions || []).some(i => /\btechnion\b/i.test(i.display_name || ''));
+      if (!authorship || rawOrcid && rawOrcid !== identity.orcid || !rawOrcid && !affiliation) { excluded++; return false; }
+    }
+    if (!pubMemberPublicationAllowed_(source.memberId,w)) { excluded++; return false; }
+    return true;
+  });
+  const items = accepted.map(w => ({id:w.id, title:w.title || w.display_name, doi:w.doi,
     link:w.primary_location && w.primary_location.landing_page_url || w.id, date:w.publication_date || w.publication_year,
     authors:(w.authorships || []).map(a => a.author && a.author.display_name || a.raw_author_name), authorsTruncated:w.is_authors_truncated,
     venue:w.primary_location && (w.primary_location.source && w.primary_location.source.display_name || w.primary_location.raw_source_name),
-    type:w.type, abstract:pubAbstract_(w.abstract_inverted_index)}));
+    type:w.type, venueType:w.primary_location && w.primary_location.source && w.primary_location.source.type, abstract:pubAbstract_(w.abstract_inverted_index)}));
   const next = data.results.length ? data.meta.next_cursor : null;
   if (next && next === cursor) throw new Error('OpenAlex repeated cursor');
-  return {items, next: next || '', complete:!next, detail:'OpenAlex author ' + id + '; provider total ' + data.meta.count};
+  return {items, next: next || '', complete:!next && !excluded && !identity.openalexRequireEvidence,partial:!next && (!!excluded || !!identity.openalexRequireEvidence), detail:'OpenAlex author ' + id + '; provider total ' + data.meta.count + '; ' + excluded + ' records excluded for member identity evidence' + (identity.openalexRequireEvidence ? '; merged author profile requires publication-level proof; coverage partial' : '')};
 }
 function pubSemanticPage_(source, cursor) {
   const id = pubAuthorId_(source.url, source.platform), offset = Number(cursor || 0);
@@ -63,6 +79,7 @@ function pubSemanticPage_(source, cursor) {
     type:(w.publicationTypes || []).join('; '), abstract:w.abstract})), next, complete:!next, detail:'Semantic Scholar author ' + id};
 }
 function pubScholarPage_(source, cursor) {
+  if (PropertiesService.getScriptProperties().getProperty('SERPAPI_API_KEY')) return pubSerpScholarPage_(source,cursor);
   const start = Number(cursor || 0), user = pubAuthorId_(source.url, source.platform);
   const html = pubHttp_('https://scholar.google.com/citations?user=' + user + '&hl=en&cstart=' + start + '&pagesize=100&sortby=pubdate', source.platform);
   const blocks = html.match(/<tr\b[^>]*class=["'][^"']*gsc_a_tr[^"']*["'][\s\S]*?<\/tr>/gi) || [];
@@ -84,8 +101,7 @@ function pubScholarPage_(source, cursor) {
 }
 function pubScopusPage_(source, cursor) {
   if (!PropertiesService.getScriptProperties().getProperty('SCOPUS_API_KEY')) {
-    // Attempt the supplied page, but never claim a dynamic/login page is a complete bibliography.
-    pubHttp_(source.url, source.platform);
+    // Public redirect/login pages cannot establish API access or bibliography coverage.
     const e = new Error('Scopus requires an API key with author-search access; website coverage unverified'); e.blocked = true; throw e;
   }
   const offset = Number(cursor || 0), id = pubAuthorId_(source.url, source.platform);
@@ -153,13 +169,16 @@ function pubAcquirePage_(source, cursor) {
   return pubPublicHtmlPage_(source, cursor);
 }
 function pubCrossref_(p) {
-  const w = JSON.parse(pubHttp_('https://api.crossref.org/works/' + encodeURIComponent(p.doi), 'Crossref')).message;
+  const w = JSON.parse(pubHttp_('https://api.crossref.org/works/' + encodeURIComponent(p.doi) + '?mailto=asri-recipient-1%40example.invalid', 'Crossref')).message;
   if (!w || pubDoi_(w.DOI) !== p.doi) throw new Error('Crossref DOI mismatch');
   const authors = (w.author || []).map(a => [a.given, a.family].filter(Boolean).join(' ') || a.name).filter(Boolean);
   if (authors.length >= p.authors.length && authors.length) p.authors = authors;
   if (w.abstract && pubPlain_(w.abstract).length > p.abstract.length) p.abstract = pubPlain_(w.abstract);
   if (w['container-title'] && w['container-title'][0]) p.venue = w['container-title'][0];
-  if (w.type) p.type = w.type;
+  if (w.type) p.type = pubType_(w.type);
+  if (w.type && !p.provenance.some(s => s.platform === 'Crossref metadata' && s.id === p.doi && s.publicationType === w.type)) {
+    p.provenance.push({platform:'Crossref metadata',id:p.doi,publicationType:w.type,venueType:w.type === 'journal-article' ? 'journal' : ''});
+  }
   const date = w['published-online'] || w['published-print'] || w.published;
   if (date && date['date-parts'] && date['date-parts'][0]) p.date = date['date-parts'][0].map((v,i) => i ? String(v).padStart(2,'0') : String(v)).join('-');
   if (authors.length && !/\.\.\.|…/.test(authors.join(' '))) p.note = p.note.replace('Provider reports truncated authors; enrichment needed','').replace(/^;\s*/, '');

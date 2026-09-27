@@ -31,7 +31,7 @@ function harness({currentScope=false,paused=false}={}) {
     MailApp:{getRemainingDailyQuota:()=>100,sendEmail:message=>mails.push(message)},
     console:{log:()=>{},error:message=>consoleErrors.push(message)},
     ScriptApp:{getProjectTriggers:()=>activityTriggers,deleteTrigger:t=>activityTriggers=activityTriggers.filter(x=>x!==t),newTrigger:handler=>({timeBased(){return this;},after(){return this;},create(){const t={getHandlerFunction:()=>handler};activityTriggers.push(t);return t;}})},
-    PropertiesService:{getScriptProperties:()=>({getProperty:k=>properties.get(k)||null,setProperty:(k,v)=>properties.set(k,v),deleteProperty:k=>properties.delete(k)})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+    PropertiesService:{getScriptProperties:()=>({getProperty:k=>properties.get(k)||null,setProperty:(k,v)=>properties.set(k,v),deleteProperty:k=>properties.delete(k)})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}}),getUserLock:()=>({tryLock:()=>true,releaseLock(){}})},
     SpreadsheetApp:{flush:()=>{},getActiveSpreadsheet:()=>book,openById:id=>id===book.getId()?book:logs.get(id)||catalog},
     UrlFetchApp:{fetch:(url)=>{fetches.push(url);throw new Error('Mock missing: '+url);}}});
   // Historical regression cases explicitly exercise the prior all-year/enrichment-enabled policy.
@@ -49,6 +49,153 @@ function harness({currentScope=false,paused=false}={}) {
 }
 const source={id:'s1',memberId:'m1',memberName:'Member One',platform:'OpenAlex',url:'https://openalex.org/A123'};
 const raw={id:'W1',title:'A satellite navigation system',doi:'HTTPS://DOI.ORG/10.1234/ABC',authors:['A','B'],date:'2024',type:'article',abstract:'',link:'https://example.org/paper'};
+test('deduplication removes normalized DOI collisions even when stored keys and titles differ',()=>{
+ const {c}=harness();const a=c.pubNormalize_(raw,source),b=c.pubNormalize_({...raw,title:'Alternate title'}, {...source,id:'s2',memberId:'m2',memberName:'Member Two'});
+ a.key='legacy-key';b.doi='DOI:10.1234/ABC';b.key='another-legacy-key';a.enriched=true;
+ const result=c.pubDeduplicate_([a,b]);assert.equal(result.removed,1);const p=result.publications[0];
+ assert.equal(p.key,'doi:10.1234/abc');assert.equal(p.doi,'10.1234/abc');assert.equal(p.members.length,2);assert.equal(p.enriched,true);
+ assert.ok(c.pubPublicationAliases_(p).includes('legacy-key'));assert.ok(c.pubPublicationAliases_(p).includes('another-legacy-key'));
+});
+test('same exact title prefers DOI regardless of order and preserves associations and provenance',()=>{
+ const {c}=harness();const no=c.pubNormalize_({...raw,id:'scholar',doi:'',date:'2026-09-15'}, {...source,platform:'Google Scholar'});
+ const doi=c.pubNormalize_({...raw,id:'journal',date:'2026',venue:'Space Journal'}, {...source,id:'s2',memberId:'m2',memberName:'Member Two'});
+ for(const records of [[no,doi],[doi,no]]) {
+  const [p]=c.pubUpsert_([],records);assert.equal(p.key,doi.key);assert.equal(p.date,doi.date);assert.equal(p.venue,doi.venue);
+  assert.equal(p.members.length,2);assert.ok(p.provenance.some(s=>s.platform==='Google Scholar'));
+  assert.ok(c.pubPublicationAliases_(p).includes(no.key));assert.equal(c.pubUpsert_([p],[no]).length,1);
+ }
+});
+test('same-title journal DOI beats university repository DOI and retains preferred bibliographic fields',()=>{
+ const {c}=harness();const journal=c.pubNormalize_({...raw,doi:'10.1234/journal',date:'2026-01',venue:'Space Journal'}, {...source,platform:'CRIS'});
+ const repository=c.pubNormalize_({...raw,id:'repository',doi:'10.48550/arxiv.2601.00001',date:'2026-01-31',venue:'arXiv (Cornell University)',type:'preprint'}, {...source,id:'s2',memberId:'m2',memberName:'Member Two'});
+ journal.enriched=true;repository.abstract='Additional satellite evidence';
+ for(const records of [[repository,journal],[journal,repository]]) {
+  const result=c.pubDeduplicate_(records);assert.equal(result.removed,1);const p=result.publications[0];
+  for(const field of ['key','doi','venue','date','link','type','enriched'])assert.equal(p[field],journal[field]);
+  assert.equal(p.abstract,repository.abstract);assert.equal(p.members.length,2);
+  assert.ok(c.pubPublicationAliases_(p).includes(repository.key));
+  const repeated=c.pubUpsert_([p],[{...repository,title:'Repository title updated'}]);assert.equal(repeated.length,1);assert.equal(repeated[0].doi,journal.doi);
+ }
+});
+test('journal metadata outranks conference DOI and a university acquisition platform does not demote a journal',()=>{
+ const {c}=harness();const conference=c.pubNormalize_({...raw,doi:'10.1234/conference',type:'conference-paper',venue:'Aerospace Conference'},source);
+ const journal=c.pubNormalize_({...raw,doi:'10.1234/journal',type:'JournalArticle',venue:'Astrophysics and Astronomy'}, {...source,platform:'CRIS'});
+ assert.ok(c.pubJournalRank_(journal)>c.pubJournalRank_(conference));
+ assert.equal(c.pubUpsert_([],[conference,journal])[0].doi,journal.doi);
+ assert.equal(c.pubJournalRank_({...journal,venue:'Journal of University Research'}),3);
+ assert.equal(c.pubJournalRank_({...journal,venue:'Cornell University',provenance:[]}),0);
+ assert.equal(c.pubJournalRank_({...conference,venue:'Proceedings of Computer Science Conference'}),1);
+});
+test('title deduplication is exact after case and spacing cleanup; DOI-less ambiguity remains separate',()=>{
+ const {c}=harness();const a=c.pubNormalize_({...raw,title:'A Satellite   Study'},source),b=c.pubNormalize_({...raw,id:'different',doi:'',title:'a satellite study'},source);
+ assert.equal(c.pubUpsert_([],[a,b]).length,1);
+ const distinct=c.pubNormalize_({...raw,id:'other',doi:'10.1234/other',title:'A Satellite Study: Follow-up'},source);
+ assert.equal(c.pubUpsert_([],[a,distinct]).length,2);
+ const no=c.pubNormalize_({...raw,doi:''},source),other=c.pubNormalize_({...raw,doi:'',id:'other'},source);
+ assert.equal(c.pubUpsert_([],[no,other]).length,2);
+});
+test('equal-ranked DOI titles use stable identity and repeated deduplication changes nothing',()=>{
+ const {c}=harness();const a=c.pubNormalize_({...raw,doi:'10.1234/a'},source),z=c.pubNormalize_({...raw,doi:'10.1234/z',id:'z'},source);
+ for(const records of [[a,z],[z,a]]) {
+  const plan=c.pubDeduplicate_(records),p=plan.publications[0];assert.equal(p.doi,a.doi);
+  assert.equal(JSON.stringify(c.pubUpsert_(plan.publications,[])),JSON.stringify(plan.publications));
+  assert.equal(c.pubDeduplicate_(plan.publications).removed,0);
+ }
+});
+test('deduplication preview is read-only and snapshots publish canonical versions without rewriting storage',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const no=h.c.pubNormalize_({...raw,doi:'',id:'scholar',date:'2026'}, {...source,platform:'Google Scholar'});
+ const doi=h.c.pubNormalize_({...raw,date:'2026'},source);
+ h.c.pubWrite_('PublicationData',[no,doi].map(h.c.pubToRow_));const before=JSON.stringify(h.sheets.get('PublicationData').rows),scan=JSON.stringify(h.sheets.get('ScanStatus').rows);
+ const preview=h.c.previewPublicationDeduplication();assert.equal(preview.before,2);assert.equal(preview.after,1);assert.equal(preview.removed,1);assert.equal(h.mails.length,0);
+ h.c.classifyAvailablePublications();assert.equal(h.sheets.get('Publications').rows.length,2);assert.equal(h.sheets.get('Publications').rows[1][6],doi.doi);
+ assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows),before);assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);
+});
+test('classification applies preferred journal date before the year filter',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const journal=h.c.pubNormalize_({...raw,date:'2025',doi:'10.1234/journal',venue:'Space Journal'},source);
+ const repository=h.c.pubNormalize_({...raw,id:'repository',date:'2026',doi:'10.48550/arxiv.2601.00001',venue:'University repository'},source);
+ h.c.pubWrite_('PublicationData',[journal,repository].map(h.c.pubToRow_));
+ assert.equal(h.c.classifyAvailablePublications().publications,0);assert.equal(h.sheets.get('PublicationData').rows.length,3);assert.equal(h.mails.length,0);
+});
+test('merged duplicate aliases protect sent history and remove only redundant pending queue entries',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const repository=h.c.pubNormalize_({...raw,date:'2026',doi:'10.48550/arxiv.2601.00001',venue:'University repository'},source);
+ h.c.pubQueueNewsletter_([repository],[{value:'Yes'}],{snapshot:true});h.c.pubDeliverNewsletter_();assert.equal(h.mails.length,1);
+ const sent=JSON.stringify(h.c.pubNewsletterRows_()[0]);
+ const journal=h.c.pubNormalize_({...raw,date:'2026',doi:'10.1234/journal',venue:'Space Journal',id:'journal'},source);
+ h.c.pubQueueNewsletter_([journal],[{value:'Yes'}],{snapshot:true});assert.equal(h.c.pubNewsletterRows_().length,2);
+ const merged=h.c.pubUpsert_([],[repository,journal]);h.c.pubQueueNewsletter_(merged,[{value:'Yes'}],{snapshot:true});
+ const rows=h.c.pubNewsletterRows_();assert.equal(rows.length,1);assert.equal(rows[0][2],'Sent');assert.equal(rows[0][3],JSON.parse(sent)[3]);
+ assert.ok(JSON.parse(rows[0][1]).includes(journal.key));assert.equal(h.c.pubDeliverNewsletter_().status,'No new articles');assert.equal(h.mails.length,1);
+});
+test('storage refuses duplicate normalized DOIs before either metadata or result cells change',()=>{
+ const h=harness();h.c.initializePublications();const p=h.c.pubNormalize_(raw,source),row=h.c.pubToRow_(p);
+ const before=JSON.stringify(h.sheets.get('PublicationData').rows),output=JSON.stringify(h.sheets.get('Publications').rows);
+ const variant=row.slice();variant[0]='other-key';variant[8]='HTTPS://DOI.ORG/10.1234/ABC';
+ assert.throws(()=>h.c.pubWrite_('PublicationData',[row,variant]),/Duplicate normalized DOI/);
+ assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows),before);
+ const results=[p.members.join('\n'),p.title,p.link,p.date,p.authors.join('\n'),p.venue,p.doi,p.type,'Yes'];
+ assert.throws(()=>h.c.pubWrite_('Publications',[results,results]),/Duplicate normalized DOI/);
+ assert.equal(JSON.stringify(h.sheets.get('Publications').rows),output);
+});
+test('article variants and combined provider labels normalize without changing other publication types',()=>{
+ const {c}=harness();
+ for(const type of ['article','Article','journal-article','proceedings-article','JournalArticle','ScholarlyArticle','Journal Article','journal_article','Review; JournalArticle','JournalArticle; Conference','Study; JournalArticle; ClinicalTrial']) {
+  assert.equal(c.pubNormalize_({...raw,type},source).type,'article',type);
+  assert.equal(c.pubType_(c.pubType_(type)),'article');
+ }
+ for(const type of ['Unknown','Review','Conference','conference-paper','preprint','book-chapter','dataset','posted-content','ArticleDataset'])assert.equal(c.pubType_(type),type);
+ assert.equal(c.pubNormalize_({...raw,type:''},source).type,'Unknown');
+});
+test('legacy article types normalize during reads, writes, merging and snapshot publication',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const p=h.c.pubNormalize_({...raw,date:'2026'},source);p.type='JournalArticle; Review';p.enriched=true;
+ const row=h.c.pubToRow_(p);assert.equal(row[9],'article');row[9]='proceedings-article';
+ assert.equal(h.c.pubFromRow_(row).type,'article');
+ assert.equal(h.c.pubMerge_(p,h.c.pubNormalize_(raw,source)).type,'article');
+ h.c.pubWrite_('PublicationData',[row]);const before=JSON.stringify(h.sheets.get('PublicationData').rows);
+ h.c.classifyAvailablePublications();assert.equal(h.sheets.get('Publications').rows[1][7],'article');
+ assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows),before);
+});
+test('Crossref and Scholar enrichment retain canonical article type',()=>{
+ const {c}=harness();const p=c.pubNormalize_(raw,source);
+ c.pubHttp_=()=>JSON.stringify({message:{DOI:p.doi,type:'journal-article'}});
+ assert.equal(c.pubCrossref_(p).type,'article');
+ p.type='Unknown';p.provenance.push({platform:'Google Scholar',id:'https://scholar.google.com/citations?citation_for_view=profile:paper'});
+ c.pubSerpRequest_=()=>({search_parameters:{citation_id:'profile:paper',author_id:'profile'},citation:{title:p.title,journal:'Test Journal'}});
+ assert.equal(c.pubSerpScholarMetadata_(p),true);
+ assert.equal(p.type,'article');
+});
+test('exact abstract recovery accepts collective author proof and preserves saved identity, author list and completion',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const p=h.c.pubNormalize_({...raw,date:'2026',authors:['Full Individual Name','The XRISM Collaboration']},source);p.enriched=true;
+ const before=JSON.stringify(p),scan=JSON.stringify(h.sheets.get('ScanStatus').rows);
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);
+ h.c.pubHttp_=(url,provider)=>{assert.equal(provider,'Europe PMC');assert.ok(url.includes('DOI%3A10.1234%2Fabc'));return JSON.stringify({hitCount:1,resultList:{result:[{doi:'10.1234/abc',title:p.title+'.',source:'MED',id:'123',authorList:{author:[{collectiveName:'XRISM Collaboration'}]},abstractText:'<p>Satellite guidance evidence.</p>'}]}});};
+ const result=h.c.recoverMissingPublicationAbstracts();assert.equal(result.recovered,1);assert.equal(result.pending,0);
+ const after=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);const original=JSON.parse(before);
+ for(const field of ['key','doi','title','authors','memberIds','members','enriched'])assert.equal(JSON.stringify(after[field]),JSON.stringify(original[field]));
+ assert.equal(after.abstract,'Satellite guidance evidence.');assert.equal(after.provenance.at(-1).platform,'Europe PMC');
+ assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);assert.equal(h.c.recoverMissingPublicationAbstracts().attempted,0);
+});
+test('exact abstract recovery rejects wrong DOI, title, author and ambiguous responses without accepting unrelated metadata',()=>{
+ for(const change of [{doi:'10.1234/other'},{title:'Unrelated title'},{authorList:{author:[{firstName:'Unrelated',lastName:'Author'}]}}]) {
+  const h=harness();const p=h.c.pubNormalize_(raw,source);
+  h.c.pubHttp_=()=>JSON.stringify({hitCount:1,resultList:{result:[{doi:p.doi,title:p.title,source:'MED',id:'1',authorList:{author:[{fullName:'A'}]},abstractText:'Wrongly assigned abstract',...change}]}});
+  assert.equal(h.c.pubEuropePmcAbstract_(p),false);assert.equal(p.abstract,'');
+ }
+ const h=harness();h.c.pubHttp_=()=>JSON.stringify({hitCount:6,resultList:{result:[]}});
+ assert.throws(()=>h.c.pubEuropePmcAbstract_(h.c.pubNormalize_(raw,source)),/ambiguous/);
+});
+test('exact abstract recovery keeps previous gains and completed markers when a provider defers',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const first=h.c.pubNormalize_({...raw,date:'2026'},source),second=h.c.pubNormalize_({...raw,date:'2026',doi:'10.1234/second'},source);first.enriched=true;second.enriched=true;
+ h.c.pubWrite_('PublicationData',[first,second].map(h.c.pubToRow_));let calls=0;
+ h.c.pubEuropePmcAbstract_=p=>{if(++calls===1){p.abstract='Recovered evidence';return true;}const e=new Error('Europe PMC HTTP 429');e.retryable=true;throw e;};
+ const r=h.c.recoverMissingPublicationAbstracts();assert.equal(r.recovered,1);assert.equal(r.pending,1);assert.equal(r.deferred,true);
+ const saved=h.sheets.get('PublicationData').rows.slice(1).map(h.c.pubFromRow_);assert.equal(saved[0].abstract,'Recovered evidence');assert.ok(saved.every(p=>p.enriched));
+});
 test('member and author names persist as plain text and preserve punctuation and associations',()=>{
  const h=harness();h.c.initializePublications();
  const p=h.c.pubNormalize_({...raw,authors:['Doe, Jane','A. "Nick" Smith',"N. O’Neill",'Name; with punctuation']},source);
@@ -212,7 +359,7 @@ test('on-demand classification refuses concurrent writes and duplicate keys befo
  h.c.classifyAvailablePublications();const output=JSON.stringify(h.sheets.get('Publications').rows),evidence=JSON.stringify(h.sheets.get('Classification').rows);
  h.c.LockService={getScriptLock:()=>({tryLock:()=>false,releaseLock(){throw new Error('Unheld lock');}})};
  assert.throws(()=>h.c.classifyAvailablePublications(),e=>e.publicationBusy===true);
- h.c.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};h.c.pubWrite_('PublicationData',[row,row]);
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};h.sheets.get('PublicationData').rows=[h.sheets.get('PublicationData').rows[0],row,row];
  assert.throws(()=>h.c.classifyAvailablePublications(),/Duplicate publication key/);
  assert.equal(JSON.stringify(h.sheets.get('Publications').rows),output);assert.equal(JSON.stringify(h.sheets.get('Classification').rows),evidence);
 });
@@ -244,7 +391,7 @@ test('Crossref uses the exact DOI and never fuzzy title attribution',()=>{
 });
 test('page cursor survives budget deferral and collects beyond the old 200-item cap',()=>{
  const h=harness();h.c.initializePublications();h.sheets.get('ScanStatus').rows.slice(2).forEach(r=>r[4]='Blocked');
- h.c.pubAcquirePage_=(s,cursor)=>{const page=Number(cursor||0);h.advance(90000);return {items:Array.from({length:100},(_,i)=>({...raw,id:'W'+(page*100+i),doi:'10.1234/'+(page*100+i)})),next:page<3?String(page+1):'',complete:page===3};};
+ h.c.pubAcquirePage_=(s,cursor)=>{const page=Number(cursor||0);h.advance(90000);return {items:Array.from({length:100},(_,i)=>({...raw,id:'W'+(page*100+i),title:'Satellite study '+(page*100+i),doi:'10.1234/'+(page*100+i)})),next:page<3?String(page+1):'',complete:page===3};};
  let result=h.c.continuePublicationCollection();assert.equal(result.publications,200);assert.equal(result.pending,1);assert.equal(h.sheets.get('ScanStatus').rows[1][5],'2');
  result=h.c.continuePublicationCollection();assert.equal(result.publications,400);assert.equal(result.pending,0);assert.equal(h.sheets.get('ScanStatus').rows[1][4],'Complete');
 });
@@ -299,7 +446,7 @@ test('error recovery validates source states and structured fields before cleari
   const h=harness();h.c.initializePublications();const row=h.c.pubToRow_(h.c.pubNormalize_(raw,source));
   if(invalid==='source state')h.sheets.get('ScanStatus').rows[1][4]='Unknown';
   if(invalid==='structured field')row[1]='not-json';
-  h.c.pubWrite_('PublicationData',invalid==='duplicate key'?[row,row]:[row]);h.c.pubState_('Pipeline phase','Error','Original error');
+  h.c.pubWrite_('PublicationData',[row]);if(invalid==='duplicate key')h.sheets.get('PublicationData').rows.push(row);h.c.pubState_('Pipeline phase','Error','Original error');
   h.c.runPublicationPipeline=()=>{throw new Error('Pipeline must not start');};
   assert.throws(()=>h.c.resumePublicationPipeline());assert.equal(h.sheets.get('RunStatus').rows.find(r=>r[0]==='Pipeline phase')[1],'Error');
   assert.ok(!h.sheets.get('RunStatus').rows.some(r=>r[0]==='Recovery'));
@@ -352,7 +499,7 @@ test('Crossref rejects broad query hits, initials and affiliation from a differe
  assert.equal(page.partial,true);assert.equal(page.complete,false);assert.equal(page.next,'');
  assert.ok(url.includes('query.author=Yoav%20Schechner'));assert.ok(url.includes('query.affiliation=Technion'));assert.ok(url.endsWith('&offset=0'));
  const merged=c.pubUpsert_([c.pubNormalize_({...raw,doi:'10.1234/new'},source)],[c.pubNormalize_(page.items[0],{...s,id:'m2-crossref-01',memberId:'m2',memberName:'Other Member'})]);
- assert.equal(merged.length,1);assert.equal(merged[0].members.length,2);assert.equal(merged[0].provenance.at(-1).platform,'Crossref');
+ assert.equal(merged.length,1);assert.equal(merged[0].members.length,2);assert.ok(merged[0].provenance.some(s=>s.platform==='Crossref'));
 });
 test('Crossref advances through rejected candidates and marks exhausted or capped searches partial',()=>{
  const {c}=harness();const s={...source,platform:'Crossref'};const rejected=Array.from({length:100},()=>({DOI:'10.1234/x',title:['Unrelated'],author:[]}));
@@ -467,7 +614,7 @@ test('full catalog collection visits all 252 profile links and 51 member searche
   for(let link=1;link<=(member===51?2:5);link++)h.sourceRows.push([false,memberId+'-'+link,'Profile','HTML','https://openalex.org/A'+(member*10+link),memberId,'OpenAlex',member+1,'']);
  }
  const catalog=JSON.stringify(h.sourceRows),visited=[];h.c.initializePublications();
- h.c.pubAcquirePage_=s=>{visited.push(s.id);h.advance(20000);return {items:[{...raw,id:s.id,doi:'10.1234/'+s.id,date:'2026'}],complete:true};};
+ h.c.pubAcquirePage_=s=>{visited.push(s.id);h.advance(20000);return {items:[{...raw,id:s.id,title:'Satellite study '+s.id,doi:'10.1234/'+s.id,date:'2026'}],complete:true};};
  let batches=0,result;
  do {result=h.c.runPublicationPipeline();batches++;h.advance(60000);assert.ok(batches<50);} while(result.phase==='Collection');
  assert.ok(batches>1);assert.equal(visited.length,303);assert.equal(new Set(visited).size,303);
@@ -504,7 +651,7 @@ test('current scope accepts publication dates from 2026 onward at provider preci
 test('collection retains 2026 and later records and enters enrichment before classification',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
  h.c.pubWrite_('PublicationData',[h.c.pubToRow_(h.c.pubNormalize_(raw,source))]);const historic=JSON.stringify(h.sheets.get('PublicationData').rows[1]);
- h.c.pubAcquirePage_=()=>({items:['2025','2026','2027',''].map(date=>({...raw,date,doi:'10.1234/'+(date||'unknown')})),complete:true});
+ h.c.pubAcquirePage_=()=>({items:['2025','2026','2027',''].map(date=>({...raw,date,title:'Satellite date study '+date,doi:'10.1234/'+(date||'unknown')})),complete:true});
  const result=h.c.continuePublicationCollection();assert.equal(result.publications,3);assert.equal(result.pending,0);
  assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows[1]),historic);
  assert.deepEqual(h.sheets.get('PublicationData').rows.slice(2).map(r=>r[5]),['2026','2027']);
@@ -519,7 +666,7 @@ test('explicit legacy pause still performs no provider calls or publication writ
 });
 test('snapshots include later years but final classification waits for their enrichment',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
- h.c.pubWrite_('PublicationData',['2024','2026','2027',''].map(date=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date,doi:'10.1234/'+(date||'unknown')},source))));
+ h.c.pubWrite_('PublicationData',['2024','2026','2027',''].map(date=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date,title:'Satellite date study '+date,doi:'10.1234/'+(date||'unknown')},source))));
  const before=JSON.stringify(h.sheets.get('PublicationData').rows);
  const snapshot=h.c.classifyAvailablePublications();assert.equal(snapshot.publications,2);assert.equal(snapshot.pendingEnrichment,2);
  h.sheets.get('ScanStatus').rows.slice(1).forEach(r=>r[4]='Complete');
@@ -600,7 +747,7 @@ test('idle activity reconciliation preserves a legacy pipeline checkpoint and ne
 });
 test('classification reports original PublicationData row numbers after filtering and remains idle on completion',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
- h.c.pubWrite_('PublicationData',['2024','2026','2027','2026'].map((date,index)=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date,doi:'10.1234/'+index},source))));
+ h.c.pubWrite_('PublicationData',['2024','2026','2027','2026'].map((date,index)=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date,title:'Satellite date study '+index,doi:'10.1234/'+index},source))));
  const original=h.c.pubSpaceDecision_;const observed=[];
  h.c.pubSpaceDecision_=publication=>{
   const status=Object.fromEntries(h.sheets.get('RunStatus').rows.slice(1).map(row=>[row[0],row[1]]));
@@ -697,7 +844,7 @@ test('missing mail authorization or wrong effective account retains pending arti
 test('large digests split into bounded issues and no-new classifications send nothing',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
  h.c.classifyAvailablePublications();assert.equal(h.mails.length,0);
- h.c.pubWrite_('PublicationData',Array.from({length:23},(_,i)=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date:'2026',id:'W'+i,doi:'10.1234/'+i},source))));
+ h.c.pubWrite_('PublicationData',Array.from({length:23},(_,i)=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date:'2026',id:'W'+i,title:'Satellite study '+i,doi:'10.1234/'+i},source))));
  const first=h.c.classifyAvailablePublications();assert.equal(first.newsletter.articles,20);assert.equal(first.newsletter.pending,3);
  assert.match(h.mails[0].body,/3 more queued publications/);assert.equal(h.c.retryPendingPublicationNewsletter().articles,3);
  assert.equal(h.mails.length,2);assert.ok(h.logSheets.get('NewsletterDelivery').rows.slice(1).every(r=>r[2]==='Sent'));
@@ -739,17 +886,32 @@ test('newsletter active membership uses either flag and verifies catalog headers
  h.memberRows[0][4]='Changed flag';
  assert.throws(()=>h.c.pubNewsletterActiveMembers_(),/verified Members headers/);assert.equal(h.mails.length,0);
 });
-test('newsletter includes every Yes publication type and member within 2026 onward',()=>{
+test('newsletter includes only explicit articles classified Yes, for all members within 2026 onward',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
- const types=['article','JournalArticle','journal-article',' ARTICLE ','Review; JournalArticle','proceedings-article','conference','preprint','Unknown'];
- const papers=types.map((type,i)=>h.c.pubNormalize_({...raw,id:'t'+i,doi:'10.1234/t'+i,date:i===2?'2027':'2026',type},source));
- papers.push(h.c.pubNormalize_({...raw,id:'inactive',doi:'10.1234/inactive',date:'2026'}, {...source,memberName:'Inactive Person'}));
+ const types=['article','JournalArticle','journal-article',' ARTICLE ','Research Article','ScholarlyArticle','Article; JournalArticle','Review; JournalArticle','review','proceedings-article','conference','preprint','Unknown',''];
+ const papers=types.map((type,i)=>h.c.pubNormalize_({...raw,id:'t'+i,title:'Satellite type study '+i,doi:'10.1234/t'+i,date:i===2?'2027':'2026',type},source));
+ papers.push(h.c.pubNormalize_({...raw,id:'inactive',title:'Satellite inactive study',doi:'10.1234/inactive',date:'2026'}, {...source,memberName:'Inactive Person'}));
  papers.push(h.c.pubNormalize_({...raw,id:'old',doi:'10.1234/old',date:'2025'},source));
  papers.push(h.c.pubNormalize_({...raw,id:'no',doi:'10.1234/no',date:'2026'},source));
  const decisions=papers.map((p,i)=>({value:i===papers.length-1?'No':'Yes'}));
  h.c.pubQueueNewsletter_(papers,decisions,{snapshot:true,enrichment:true});
- const rows=h.c.pubNewsletterRows_();assert.equal(rows.length,10);assert.ok(rows.some(r=>r[0]==='doi:10.1234/inactive'));types.forEach((type,i)=>assert.ok(rows.some(r=>r[0]==='doi:10.1234/t'+i)));
+ const rows=h.c.pubNewsletterRows_();assert.equal(rows.length,10);assert.ok(rows.some(r=>r[0]==='doi:10.1234/inactive'));
+ types.forEach((type,i)=>assert.equal(rows.some(r=>r[0]==='doi:10.1234/t'+i),i<8 || i===9,type));
  assert.ok(rows.every(r=>JSON.parse(r[10]).year==='2026+'));assert.equal(h.c.pubDeliverNewsletter_().articles,10);
+});
+test('newsletter retries exclude legacy non-articles and retain Sent and uncertain history',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const papers=['article','preprint','Unknown','review'].map((type,i)=>h.c.pubNormalize_({...raw,id:'legacy'+i,doi:'10.1234/legacy'+i,date:'2026',type},source));
+ // Build a persisted queue from the superseded all-types policy.
+ const rows=papers.map(p=>[p.key,JSON.stringify(h.c.pubNewsletterAliases_(p)),'Pending','','',p.title,p.members.join('; '),p.date,p.venue,p.link,
+  JSON.stringify({year:'2026+',snapshot:true,enrichment:true,owner:p.members[0],authors:p.authors,publicationType:p.type})]);
+ const sent=rows[1].slice();sent[0]='doi:10.1234/already-sent';sent[2]='Sent';sent[3]='old-batch';rows.push(sent);
+ h.c.pubWrite_('NewsletterDelivery',rows);
+ assert.equal(h.c.retryPendingPublicationNewsletter().articles,1);assert.equal(h.mails.length,1);
+ const after=h.c.pubNewsletterRows_();assert.equal(after[0][2],'Sent');assert.ok(after.slice(1,4).every(row=>row[2]==='Pending'));
+ assert.equal(JSON.stringify(after[4]),JSON.stringify(sent));assert.equal(h.c.retryPendingPublicationNewsletter().status,'No new articles');
+ assert.equal(h.mails.length,1);after[1][2]='Sending';h.c.pubWrite_('NewsletterDelivery',after);
+ assert.equal(h.c.retryPendingPublicationNewsletter().status,'Needs review');assert.equal(h.mails.length,1);
 });
 test('shared newsletter articles merge once and group alphabetically by first active member',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
@@ -767,7 +929,11 @@ test('shared newsletter articles merge once and group alphabetically by first ac
  const shared=h.c.pubNewsletterRows_().find(r=>r[0]==='doi:10.1234/shared');
  assert.match(shared[6],/Prof. Zed Stone/);assert.match(shared[6],/Mr. Aaron Inactive/);
  assert.deepEqual(JSON.parse(shared[10]).authors,['Pini Gurfil','Jason J. Wang']);
- assert.match(html,/&quot;<a href="https:\/\/doi.org\/10.1234\/shared"[^>]*>Zebra satellite study<\/a>&quot;, P\. Gurfil, J\. J\. Wang, <em>Space Journal<\/em>/);
+ assert.match(html,/&quot;<a href="https:\/\/doi.org\/10.1234\/shared"[^>]*>Zebra satellite study<\/a>&quot;<\/h3>/);
+ assert.match(html,/P\. Gurfil, J\. J\. Wang<br><em>Space Journal<\/em>/);
+ assert.deepEqual([...html.matchAll(/ARTICLE (\d+) OF 3/g)].map(match=>Number(match[1])),[1,2,3]);
+ assert.match(body,/1\. "Alpha satellite study"/);assert.match(body,/2\. "Zebra satellite study"/);assert.match(body,/3\. "Another satellite study"/);
+ assert.ok(!/Georgia|Times|font[^;]*:[^;]*\bserif\b/.test(html.replaceAll('sans-serif','sans')));
 });
 test('newsletter shortens all authors without truncating lists or expanding missing names',()=>{
  const h=harness({currentScope:true});
@@ -786,7 +952,7 @@ test('newsletter shortens all authors without truncating lists or expanding miss
 test('newsletter includes incomplete author metadata with explicit labels and never repeats updated sent items',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();const triggers=mockContinuations(h);
  const papers=[[],['Pini Gurfil','et al.'],['Pini Gurfil'],['Pini Gurfil','Ada Lovelace']].map((authors,i)=>
-  h.c.pubNormalize_({...raw,id:'authors'+i,doi:'10.1234/authors'+i,date:'2026',authors},source));
+  h.c.pubNormalize_({...raw,id:'authors'+i,title:'Satellite authors study '+i,doi:'10.1234/authors'+i,date:'2026',authors},source));
  papers[2].note='truncated authors';
  h.c.pubQueueNewsletter_(papers,papers.map(()=>({value:'Yes'})),{snapshot:true,enrichment:true});
  const sent=h.c.pubDeliverNewsletter_();assert.equal(sent.articles,4);assert.equal(sent.needsMetadata,3);assert.equal(sent.pending,0);
@@ -797,13 +963,15 @@ test('newsletter includes incomplete author metadata with explicit labels and ne
  h.c.pubQueueNewsletter_(papers,papers.map(()=>({value:'Yes'})),{snapshot:true,enrichment:true});
  assert.equal(h.c.pubDeliverNewsletter_().status,'No new articles');assert.equal(h.mails.length,1);
 });
-test('legacy newsletter entries send with metadata labels and inactive members remain eligible',()=>{
+test('legacy newsletter entries need explicit article metadata and inactive members remain eligible',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
  const paper=h.c.pubNormalize_({...raw,date:'2026'},source);
  h.c.pubQueueNewsletter_([paper],[{value:'Yes'}],{snapshot:true,enrichment:true});
  const row=h.c.pubNewsletterRows_()[0];row[10]=JSON.stringify({year:'2026',snapshot:true,enrichment:false});h.c.pubWrite_('NewsletterDelivery',[row]);
+ assert.equal(h.c.pubDeliverNewsletter_().status,'No new articles');assert.equal(h.mails.length,0);
+ paper.authors=[];h.c.pubQueueNewsletter_([paper],[{value:'Yes'}],{snapshot:true,enrichment:false});
  assert.equal(h.c.pubDeliverNewsletter_().status,'Sent');assert.equal(h.mails.length,1);assert.match(h.mails[0].body,/Author names not supplied/);
- const second=h.c.pubNormalize_({...raw,id:'pending',doi:'10.1234/pending',date:'2026'},source);
+ const second=h.c.pubNormalize_({...raw,id:'pending',title:'Satellite pending study',doi:'10.1234/pending',date:'2026'},source);
  h.memberRows[1][3]=0;h.memberRows[1][4]=0;
  h.c.pubQueueNewsletter_([paper,second],[{value:'Yes'},{value:'Yes'}],{snapshot:true,enrichment:true});
  assert.equal(h.c.pubNewsletterRows_().length,2);assert.equal(h.c.pubDeliverNewsletter_().articles,1);
@@ -828,6 +996,106 @@ function manualJobFixture() {
  h.manualTriggers=()=>h.c.ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='runEnrichmentAndClassification');
  return h;
 }
+function selectedStageFixture() {
+ const h=manualJobFixture();h.c.pubState_('Collection query scope','2026+');
+ h.selected=()=>h.c.pubSelectedTask_();
+ h.stageTriggers=()=>h.c.ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='runSelectedPublicationTask');
+ return h;
+}
+test('status updates preserve another task checkpoint changed after the status read',()=>{
+ const h=manualJobFixture();h.c.pubState_('Manual enrichment and classification','Error','Old attempt');
+ const read=h.c.pubRows_;let raced=false;
+ h.c.pubRows_=name=>{const rows=read(name);if(name==='RunStatus'&&!raced){raced=true;const row=h.sheets.get(name).rows.find(r=>r[0]==='Manual enrichment and classification');row[1]='Enrichment';row[2]='New queued job';}return rows;};
+ h.c.pubState_('Pipeline phase','Collection','Collection checkpoint');
+ assert.equal(h.jobStatus(),'Enrichment');assert.equal(h.sheets.get('RunStatus').rows.find(r=>r[0]==='Manual enrichment and classification')[2],'New queued job');
+});
+test('enrichment-only processes saved data despite unfinished sources and never classifies or collects',()=>{
+ const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Collecting';h.c.pubState_('Pipeline phase','Collection');
+ const scan=JSON.stringify(h.sheets.get('ScanStatus').rows);let calls=0;
+ h.c.pubCrossref_=p=>{calls++;return {...p,abstract:'Satellite navigation',enriched:true};};
+ h.c.pubAcquirePage_=()=>{throw Error('Unexpected collection');};h.c.pubClassifyAndPublishPublications_=()=>{throw Error('Unexpected classification');};
+ assert.equal(h.c.startEnrichmentOnly().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(calls,1);
+ assert.equal(h.stageTriggers().length,0);assert.equal(h.selected().status,'Completed');
+ assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);assert.equal(h.c.pubPipelineState_()[1],'Collection');
+ assert.equal(h.sheets.get('Publications').rows.length,1);assert.equal(h.mails.length,0);
+ assert.equal(h.c.runPublicationPipeline().status,'Paused');assert.equal(h.c.runEnrichmentAndClassification().status,'Inactive');
+});
+test('classification-only uses current metadata and preserves source and enrichment checkpoints',()=>{
+ const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Pending';h.c.pubState_('Pipeline phase','Collection');
+ const before=JSON.stringify([h.sheets.get('ScanStatus').rows,h.sheets.get('PublicationData').rows]);
+ h.c.pubAcquirePage_=()=>{throw Error('Unexpected collection');};h.c.pubCrossref_=()=>{throw Error('Unexpected metadata fetch');};
+ h.c.startClassificationOnly();const result=h.c.runSelectedPublicationTask();
+ assert.equal(result.status,'Completed');assert.equal(result.result.snapshot,true);assert.equal(result.result.pendingEnrichment,1);
+ assert.equal(JSON.stringify([h.sheets.get('ScanStatus').rows,h.sheets.get('PublicationData').rows]),before);
+ assert.equal(h.sheets.get('Publications').rows.length,2);assert.equal(h.c.pubPipelineState_()[1],'Collection');assert.equal(h.stageTriggers().length,0);
+});
+test('collection-only continues source pages and stops without entering enrichment or classification',()=>{
+ const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Pending';h.c.pubState_('Pipeline phase','Collection');
+ h.c.pubAcquirePage_=()=>({items:[],complete:true,detail:'Done'});
+ h.c.pubCrossref_=()=>{throw Error('Unexpected enrichment');};h.c.pubClassifyAndPublishPublications_=()=>{throw Error('Unexpected classification');};
+ h.c.startCollectionOnly();const result=h.c.runSelectedPublicationTask();
+ assert.equal(result.status,'Completed');assert.equal(result.result.pages,1);assert.equal(h.c.pubPipelineState_()[1],'Enrichment');
+ assert.equal(h.stageTriggers().length,0);assert.equal(h.mails.length,0);assert.equal(h.sheets.get('Classification').rows.length,1);
+});
+test('selected full pipeline continues collection then enrichment then final classification',()=>{
+ const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Pending';h.c.pubState_('Pipeline phase','Collection');
+ const order=[];h.c.pubAcquirePage_=()=>{order.push('Collection');return {items:[],complete:true,detail:'Done'};};
+ h.c.pubCrossref_=p=>{order.push('Enrichment');return {...p,abstract:'Satellite navigation',enriched:true};};
+ const classify=h.c.pubClassifyAndPublishPublications_;h.c.pubClassifyAndPublishPublications_=(...args)=>{order.push('Classification');return classify(...args);};
+ h.c.startFullPublicationPipeline();assert.equal(h.c.runSelectedPublicationTask().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.deepEqual(order,['Collection','Enrichment','Classification']);
+ assert.equal(h.c.pubPipelineState_()[1],'Published');assert.equal(h.stageTriggers().length,0);assert.equal(h.selected().status,'Completed');
+});
+test('stage selection during acquisition saves the in-flight page and pauses the full pipeline',()=>{
+ const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Pending';h.c.pubState_('Pipeline phase','Collection');let pages=0;
+ h.c.pubAcquirePage_=()=>{pages++;h.c.startEnrichmentOnly();return {items:[{...raw,id:'new',title:'New satellite study',doi:'10.1234/new',date:'2026'}],next:'saved-next',complete:false};};
+ h.c.startFullPublicationPipeline();assert.equal(h.c.runSelectedPublicationTask().status,'Stopped');assert.equal(pages,1);
+ assert.equal(h.sheets.get('ScanStatus').rows[1][5],'saved-next');assert.equal(h.sheets.get('PublicationData').rows.length,3);
+ assert.equal(h.selected().mode,'Enrichment');assert.equal(h.selected().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ h.c.pubAcquirePage_=()=>{throw Error('Pipeline must remain paused');};h.c.pubCrossref_=p=>({...p,enriched:true});
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(h.c.runPublicationPipeline().status,'Paused');
+});
+test('standalone enrichment resumes quota delays and bounded batches without chaining classification',()=>{
+ const h=selectedStageFixture();let calls=0;h.c.pubCrossref_=p=>{calls++;if(calls===1){const error=Error('HTTP 429');error.retryable=true;throw error;}return {...p,enriched:true};};
+ h.c.startEnrichmentOnly();assert.equal(h.c.runSelectedPublicationTask().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(calls,2);assert.equal(h.sheets.get('Publications').rows.length,1);assert.equal(h.mails.length,0);
+});
+test('selected tasks are idempotent, wait for busy writers and survive loss of display state',()=>{
+ const h=selectedStageFixture();h.c.startEnrichmentOnly();const id=h.selected().id;
+ assert.equal(h.c.startEnrichmentOnly().status,'Already started');assert.equal(h.selected().id,id);assert.equal(h.stageTriggers().length,1);
+ h.c.pubState_('Manual enrichment and classification','Error','Old error');h.c.pubState_('Selected task status','Error','Stale display');
+ const lock=h.c.LockService.getScriptLock;h.c.LockService.getScriptLock=()=>({tryLock:()=>false,releaseLock(){throw Error('Unheld');}});
+ assert.equal(h.c.runSelectedPublicationTask().status,'Queued');assert.equal(h.selected().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ h.c.LockService.getScriptLock=lock;h.c.pubCrossref_=p=>({...p,enriched:true});
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(h.selected().status,'Completed');
+});
+test('stop and explicit restart retain selected-stage progress and do not resume pipeline',()=>{
+ const h=selectedStageFixture();h.c.startEnrichmentOnly();const before=JSON.stringify([h.sheets.get('ScanStatus').rows,h.sheets.get('PublicationData').rows]);
+ h.c.stopAllPublicationTasks();assert.equal(h.selected().status,'Stopped');assert.equal(h.stageTriggers().length,0);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Inactive');assert.equal(JSON.stringify([h.sheets.get('ScanStatus').rows,h.sheets.get('PublicationData').rows]),before);
+ h.c.startEnrichmentOnly();h.c.pubCrossref_=p=>({...p,enriched:true});assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(h.c.pubTasksStopped_(),false);
+});
+test('selected task rejects invalid saved identities and records fatal errors without retrying',()=>{
+ const h=selectedStageFixture(),row=h.c.pubRows_('PublicationData')[0];h.sheets.get('PublicationData').rows=[h.sheets.get('PublicationData').rows[0],row,row];h.c.startEnrichmentOnly();
+ assert.throws(()=>h.c.runSelectedPublicationTask(),/duplicate publication key/);assert.equal(h.selected().status,'Error');assert.equal(h.stageTriggers().length,0);
+});
+test('switching during enrichment retains fetched metadata and leaves classification queued',()=>{
+ const h=selectedStageFixture(),second=h.c.pubNormalize_({...raw,id:'second',doi:'10.1234/second',date:'2026'},source);
+ h.c.pubWrite_('PublicationData',h.c.pubRows_('PublicationData').concat([h.c.pubToRow_(second)]));let calls=0;
+ h.c.pubCrossref_=p=>{calls++;h.c.startClassificationOnly();return {...p,abstract:'Saved before switch',enriched:true};};
+ h.c.startEnrichmentOnly();assert.equal(h.c.runSelectedPublicationTask().status,'Stopped');assert.equal(calls,1);
+ const records=h.c.pubRows_('PublicationData').map(h.c.pubFromRow_);assert.equal(records[0].abstract,'Saved before switch');assert.equal(records[1].enriched,false);
+ assert.equal(h.selected().mode,'Classification');assert.equal(h.selected().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(calls,1);
+});
+test('a trigger creation race removes only the obsolete trigger and retains the newer selection',()=>{
+ const h=selectedStageFixture();h.c.startEnrichmentOnly();const oldId=h.selected().id;h.c.pubClearSelectedContinuations_();
+ const original=h.c.ScriptApp.newTrigger;let injected=false;
+ h.c.ScriptApp.newTrigger=handler=>{const builder=original(handler),create=builder.create;builder.create=function(){const trigger=create.call(this);if(!injected){injected=true;const current=h.selected();current.id='newer-selection';current.mode='Classification';h.properties.set('ASRI_SELECTED_PUBLICATION_TASK',JSON.stringify(current));h.c.pubClearSelectedContinuations_();h.c.pubScheduleSelectedContinuation_(current.id);}return trigger;};return builder;};
+ h.c.pubScheduleSelectedContinuation_(oldId);assert.equal(h.selected().mode,'Classification');assert.equal(h.stageTriggers().length,1);
+});
 test('broadened date queries archive old checkpoints before collecting again, once per scope',()=>{
  const h=manualJobFixture();h.c.pubState_('Collection query scope','2026');
  h.sheets.get('ScanStatus').rows.slice(1).forEach(row=>{row[4]='Partial';row[5]='old-offset';row[7]=2;});
@@ -854,15 +1122,26 @@ test('published and ready checkpoints reenter automatic enrichment before final 
   assert.equal(h.c.ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='runPublicationPipeline').length,1);
  }
 });
-test('manual command queues one job and waits for finished collection',()=>{
+test('manual command queues existing publications during unfinished collection without scanning sources',()=>{
  const h=manualJobFixture();h.sheets.get('ScanStatus').rows[1][4]='Collecting';
- assert.throws(()=>h.c.startEnrichmentAndClassification(),/Finish collection/);assert.equal(h.manualTriggers().length,0);
- h.sheets.get('ScanStatus').rows[1][4]='Partial';
+ h.c.pubState_('Pipeline phase','Collection');
+ const scan=JSON.stringify(h.sheets.get('ScanStatus').rows),triggers=mockContinuations(h),collection=triggers()[0];
  assert.equal(h.c.startEnrichmentAndClassification().status,'Queued');assert.equal(h.manualTriggers().length,1);
  assert.equal(h.c.startEnrichmentAndClassification().status,'Already started');assert.equal(h.manualTriggers().length,1);
  assert.equal(h.fetches.length,0);
- assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Pipeline phase')[1],'Published');
- assert.throws(()=>h.c.classifyAndPublishPublications(),/Finish enrichment/);
+ assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Pipeline phase')[1],'Collection');
+ assert.throws(()=>h.c.classifyAndPublishPublications(),/Finish collection/);
+ h.c.pubAcquirePage_=()=>{throw new Error('Manual enrichment must not collect');};
+ h.c.pubCrossref_=p=>({...p,abstract:'Satellite navigation',enriched:true});
+ const result=h.c.runEnrichmentAndClassification();
+ assert.equal(result.status,'Completed');assert.equal(result.classification.snapshot,true);
+ assert.equal(result.classification.pendingSources,1);assert.equal(result.classification.pendingEnrichment,0);
+ assert.equal(h.jobStatus(),'Completed');assert.equal(h.manualTriggers().length,0);
+ assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);
+ assert.ok(triggers().includes(collection));
+ assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Pipeline phase')[1],'Collection');
+ assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Classification status')[1],'Snapshot');
+ assert.match(h.mails[0].htmlBody,/SNAPSHOT/);
 });
 test('full pipeline restores an orphaned manual job and continues collection afterward',()=>{
  const h=manualJobFixture();h.c.pubState_('Collection query scope','2026');h.c.pubState_('Manual enrichment and classification','Classification');
@@ -894,7 +1173,7 @@ test('manual classification retries a transient Sheets timeout without losing it
 });
 test('manual job enriches only unfinished 2026 records and automatically publishes classifications',()=>{
  const h=manualJobFixture(), older=h.c.pubNormalize_({...raw,id:'old',doi:'10.1234/old'},source);
- const complete=h.c.pubNormalize_({...raw,id:'done',doi:'10.1234/done',date:'2026'},source);complete.enriched=true;
+ const complete=h.c.pubNormalize_({...raw,id:'done',title:'Completed satellite study',doi:'10.1234/done',date:'2026'},source);complete.enriched=true;
  h.c.pubWrite_('PublicationData',h.c.pubRows_('PublicationData').concat([older,complete].map(h.c.pubToRow_)));
  const history=JSON.stringify(h.sheets.get('PublicationData').rows.slice(2)),seen=[];
  h.c.pubCrossref_=p=>{seen.push(p.key);return {...p,abstract:'Spacecraft navigation',enriched:true};};
@@ -909,7 +1188,7 @@ test('manual job enriches only unfinished 2026 records and automatically publish
 });
 test('manual enrichment resumes throttled metadata and bounded batches before classification',()=>{
  const h=manualJobFixture();let calls=0;
- const second=h.c.pubNormalize_({...raw,id:'next',doi:'10.1234/next',date:'2026'},source);
+ const second=h.c.pubNormalize_({...raw,id:'next',title:'Next satellite study',doi:'10.1234/next',date:'2026'},source);
  h.c.pubWrite_('PublicationData',h.c.pubRows_('PublicationData').concat([h.c.pubToRow_(second)]));
  h.c.pubCrossref_=p=>{calls++;if(calls===1){const e=new Error('HTTP 429');e.retryable=true;throw e;}h.advance(166000);return {...p,enriched:true};};
  h.c.startEnrichmentAndClassification();assert.equal(h.c.runEnrichmentAndClassification().status,'Enrichment');
@@ -930,10 +1209,119 @@ test('manual continuation reschedules busy writers and stops on fatal storage er
  assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Pipeline phase')[1],'Published');
 });
 test('manual start refuses duplicate identities and concurrent writes before queuing work',()=>{
- const h=manualJobFixture(),row=h.c.pubRows_('PublicationData')[0];h.c.pubWrite_('PublicationData',[row,row]);
+ const h=manualJobFixture(),row=h.c.pubRows_('PublicationData')[0];h.sheets.get('PublicationData').rows=[h.sheets.get('PublicationData').rows[0],row,row];
  assert.throws(()=>h.c.startEnrichmentAndClassification(),/duplicate publication key/);assert.equal(h.manualTriggers().length,0);
  h.c.LockService={getScriptLock:()=>({tryLock:()=>false,releaseLock(){}})};
  assert.throws(()=>h.c.startEnrichmentAndClassification(),e=>e.publicationBusy===true);assert.equal(h.jobStatus(),undefined);
+});
+
+test('manual saved-data job accepts Pending and Retry sources and an empty source checkpoint',()=>{
+ for (const statuses of [['Pending','Retry'],[]]) {
+  const h=manualJobFixture();
+  h.sheets.get('ScanStatus').rows.splice(1);
+  for (const [i,status] of statuses.entries()) h.sheets.get('ScanStatus').rows.push(['s'+i,'m1','OpenAlex','https://example.org',status,'saved-cursor',7,2,new Date(),'HTTP 429']);
+  const scan=JSON.stringify(h.sheets.get('ScanStatus').rows);h.c.pubCrossref_=p=>({...p,enriched:true});
+  assert.equal(h.c.startEnrichmentAndClassification().status,'Queued');
+  assert.equal(h.c.runEnrichmentAndClassification().status,'Completed');
+  assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);
+ }
+});
+
+test('stop removes ASRI continuations and retains all saved data and checkpoints',()=>{
+ const h=manualJobFixture();h.c.startEnrichmentAndClassification();h.c.pubScheduleContinuation_('Collection');h.c.pubScheduleNewsletter_(60000);h.c.pubScheduleActivityCheck_();
+ const before=JSON.stringify([h.sheets.get('PublicationData').rows,h.sheets.get('ScanStatus').rows,h.logSheets.get('NewsletterDelivery').rows]);
+ const result=h.c.stopAllPublicationTasks();
+ assert.equal(result.status,'Stopped');assert.equal(result.cancelledTriggers,4);
+ assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);assert.equal(h.jobStatus(),'Stopped');
+ assert.equal(h.c.pubPipelineState_()[1],'Published');assert.equal(h.c.pubTasksStopped_(),true);
+ assert.equal(JSON.stringify([h.sheets.get('PublicationData').rows,h.sheets.get('ScanStatus').rows,h.logSheets.get('NewsletterDelivery').rows]),before);
+ for (const method of ['runPublicationPipeline','runEnrichmentAndClassification','continuePublicationCollection','retryPendingPublicationNewsletter','classifyAvailablePublications','recoverPublicationSources','runAsriScan']) {
+  assert.equal(h.c[method]().status,'Stopped');
+ }
+ h.c.pubScheduleContinuation_('Collection');h.c.pubScheduleManualContinuation_();h.c.pubScheduleNewsletter_(60000);h.c.pubScheduleActivityCheck_();
+ assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);assert.equal(h.fetches.length,0);assert.equal(h.mails.length,0);
+});
+
+test('stop during enrichment saves fetched metadata and prevents next request and classification',()=>{
+ const h=manualJobFixture();
+ const second=h.c.pubNormalize_({...raw,doi:'10.1234/second',date:'2026'},source);
+ h.c.pubWrite_('PublicationData',h.c.pubRows_('PublicationData').concat([h.c.pubToRow_(second)]));h.c.startEnrichmentAndClassification();
+ const scan=JSON.stringify(h.sheets.get('ScanStatus').rows);let busy=false,calls=0,stop;
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>!busy,releaseLock(){}})};
+ h.c.pubCrossref_=p=>{calls++;busy=true;stop=h.c.stopAllPublicationTasks();busy=false;return {...p,abstract:'Saved abstract',enriched:true};};
+ const result=h.c.runEnrichmentAndClassification();
+ assert.equal(stop.status,'Stop requested');assert.equal(result.status,'Stopped');assert.equal(calls,1);
+ const saved=h.c.pubRows_('PublicationData').map(h.c.pubFromRow_);
+ assert.equal(saved[0].enriched,true);assert.equal(saved[0].abstract,'Saved abstract');assert.equal(saved[1].enriched,false);
+ assert.equal(h.jobStatus(),'Stopped');assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);
+ assert.equal(h.sheets.get('Publications').rows.length,1);assert.equal(h.mails.length,0);
+ assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);
+ assert.equal(h.runSheet.rows.at(-1)[3],'Stopped');
+ assert.ok(h.debugSheet.rows.some(row=>row[4]==='OperationStopped'));
+});
+
+test('stop during acquisition persists current page and cursor without fetching another page',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();let calls=0,busy=false;
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>!busy,releaseLock(){}})};
+ h.c.pubAcquirePage_=()=>{calls++;busy=true;assert.equal(h.c.stopAllPublicationTasks().status,'Stop requested');busy=false;return {items:[{...raw,date:'2026'}],next:'saved-next',complete:false};};
+ assert.equal(h.c.runPublicationPipeline().status,'Stopped');assert.equal(calls,1);
+ assert.equal(h.c.pubRows_('PublicationData').length,1);
+ const scan=h.c.pubRows_('ScanStatus');assert.equal(scan[0][5],'saved-next');assert.equal(Number(scan[0][6]),1);
+ assert.equal(scan[1][4],'Pending');assert.equal(h.c.pubPipelineState_()[1],'Collection');
+ assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);
+});
+
+test('explicit restart refuses an active old writer and then resumes saved enrichment markers',()=>{
+ const h=manualJobFixture();h.c.startEnrichmentAndClassification();h.c.stopAllPublicationTasks();
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>false,releaseLock(){throw new Error('Unheld lock');}})};
+ assert.throws(()=>h.c.startEnrichmentAndClassification(),/still stopping/);assert.equal(h.c.pubTasksStopped_(),true);
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})};
+ assert.equal(h.c.startEnrichmentAndClassification().status,'Queued');assert.equal(h.c.pubTasksStopped_(),false);
+ assert.equal(h.manualTriggers().length,1);h.c.pubCrossref_=p=>({...p,enriched:true});
+ assert.equal(h.c.runEnrichmentAndClassification().status,'Completed');
+ h.c.stopAllPublicationTasks();assert.equal(h.c.startPublicationPipeline().phase,'Published');
+ assert.equal(h.c.pubTasksStopped_(),false);
+});
+
+test('stop racing trigger creation removes the newly created continuation',()=>{
+ for (const schedule of [c=>c.pubScheduleContinuation_('Collection'),c=>c.pubScheduleManualContinuation_(),c=>c.pubScheduleNewsletter_(60000),c=>c.pubScheduleActivityCheck_()]) {
+  const h=manualJobFixture(),original=h.c.ScriptApp.newTrigger;
+  h.c.ScriptApp.newTrigger=handler=>{const builder=original(handler),create=builder.create;builder.create=function(){const t=create.call(this);h.properties.set('ASRI_TASKS_STOPPED','operator stop');return t;};return builder;};
+  schedule(h.c);assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);
+ }
+});
+
+test('a stopped old invocation cannot revive when an explicit new start clears the stop flag',()=>{
+ const h=manualJobFixture();
+ const result=h.c.pubLoggedRun_('oldWorker','Pipeline',()=>{
+  h.c.stopAllPublicationTasks();
+  // Another invocation resumes after the old phase has released its writer lock.
+  h.properties.delete('ASRI_TASKS_STOPPED');
+  assert.equal(h.c.pubTasksStopped_(),false);
+  h.c.pubScheduleContinuation_('Collection');
+  h.c.pubCheckTaskStop_();
+ });
+ assert.equal(result.status,'Stopped');assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);
+ assert.equal(h.runSheet.rows.at(-1)[3],'Stopped');
+ // A genuinely new invocation captures the new epoch and can queue work.
+ assert.equal(h.c.startEnrichmentAndClassification().status,'Queued');
+});
+
+test('stop observed under the writer lock always aborts even if resume races lock release',()=>{
+ const h=manualJobFixture();h.c.stopAllPublicationTasks();
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){h.properties.delete('ASRI_TASKS_STOPPED');}})};
+ assert.throws(()=>h.c.pubOperationLock_(1000),error=>error.publicationStopped===true);
+ assert.equal(h.sheets.get('RunStatus').rows.find(row=>row[0]==='Phase')[1],'NA');
+});
+
+test('stop during an in-flight email preserves the Sent receipt and creates no retries',()=>{
+ const h=manualJobFixture();let busy=false;
+ h.c.LockService={getScriptLock:()=>({tryLock:()=>!busy,releaseLock(){}})};
+ h.c.MailApp.sendEmail=message=>{h.mails.push(message);busy=true;assert.equal(h.c.stopAllPublicationTasks().status,'Stop requested');busy=false;};
+ h.c.classifyAvailablePublications();
+ assert.equal(h.mails.length,1);assert.equal(h.c.pubNewsletterRows_()[0][2],'Sent');
+ assert.equal(h.c.ScriptApp.getProjectTriggers().length,0);
+ assert.equal(h.c.retryPendingPublicationNewsletter().status,'Stopped');assert.equal(h.mails.length,1);
 });
 
 test('historical tabs initialize and write only in the logs workbook; sent aliases survive',()=>{
@@ -952,4 +1340,267 @@ test('historical tabs initialize and write only in the logs workbook; sent alias
  assert.equal(h.sheets.get('NewsletterDelivery').rows.length,0);assert.equal(h.mails.length,0);
  h.c.pubNewsletterRows_();h.c.pubNewsletterRows_();
  assert.equal(h.logSheets.get('NewsletterDelivery').rows.length,2);
+});
+
+function serpMock(h,{account={},profile={},status=200,headers={}}={}) {
+ h.properties.set('SERPAPI_API_KEY','secret-test-serp-key');
+ const free={account_email:'asri-recipient-1@example.invalid',account_status:'Active',plan_id:'free',plan_monthly_price:0,extra_credits:0,plan_searches_left:250,account_rate_limit_per_hour:250,this_hour_searches:0,plan_renewal_date:'2026-10-27',...account};
+ h.c.UrlFetchApp.fetch=url=>{h.fetches.push(url);return {getResponseCode:()=>status,getAllHeaders:()=>headers,getContentText:()=>JSON.stringify(url.includes('/account.json')?free:{author:{name:'Member One',affiliations:'Technion'},search_parameters:{author_id:'scholar1'},articles:[{title:'Satellite recovery',citation_id:'scholar1:paper',year:'2026',authors:'A Author, B Author',publication:'Journal'}],...profile})};};
+ return {...source,platform:'Google Scholar',url:'https://scholar.google.com/citations?user=scholar1'};
+}
+test('SerpAPI verifies free Asri entitlement before search and defers free limits without spending',()=>{
+ for(const account of [{plan_id:'paid'},{plan_monthly_price:1},{account_email:'other@example.org'},{extra_credits:5},{account_status:'Inactive'}]){
+  const h=harness({currentScope:true}),s=serpMock(h,{account});assert.throws(()=>h.c.pubAcquirePage_(s,''),/free entitlement/);assert.equal(h.fetches.length,1);
+ }
+ for(const account of [{plan_searches_left:0},{this_hour_searches:50}]){
+  const h=harness({currentScope:true}),s=serpMock(h,{account});assert.throws(()=>h.c.pubAcquirePage_(s,''),/quota deferred/);assert.equal(h.fetches.length,1);assert.ok(h.c.pubProviderDeadline_('Google Scholar')>=60000);
+ }
+});
+test('SerpAPI Scholar matches profile identity, preserves citation identity and validates advancing pagination',()=>{
+ const h=harness({currentScope:true}),s=serpMock(h,{profile:{serpapi_pagination:{next:'https://serpapi.com/search.json?start=100&api_key=never-follow'}}});
+ const page=h.c.pubAcquirePage_(s,'');assert.equal(page.next,'100');assert.equal(page.partial,false);assert.equal(page.items[0].date,'2026');assert.ok(page.items[0].id.includes('citation_for_view=scholar1%3Apaper'));
+ assert.ok(h.fetches.every(url=>!url.includes('never-follow')));
+ for(const profile of [{author:{name:'Another Person',affiliations:'Technion'}},{author:{name:'Member One',affiliations:'Other institute'}},{search_parameters:{author_id:'another'}},{articles:[{title:'Wrong profile',citation_id:'another:paper'}]},{serpapi_pagination:{next:'https://serpapi.com/search.json?start=0'}}]) {
+  const h2=harness(),s2=serpMock(h2,{profile});assert.throws(()=>h2.c.pubAcquirePage_(s2,''),/identity|pagination/);
+ }
+});
+test('Scholar date frontier stays Partial and retains cursor; verified aliases extend stable member identity',()=>{
+ const h=harness({currentScope:true});h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{aliases:['Verified Other Name'],evidence:'Catalog-linked institutional profile'}}));
+ const s=serpMock(h,{profile:{author:{name:'Verified Other Name',affiliations:'Technion'},articles:[{citation_id:'scholar1:old',title:'Historical',year:'2025'}],serpapi_pagination:{next:'https://serpapi.com/search.json?start=100'}}});
+ const page=h.c.pubAcquirePage_(s,'');assert.equal(page.partial,true);assert.equal(page.next,'100');assert.equal(page.complete,false);assert.equal(h.c.pubInScope_(page.items[0]),false);
+});
+test('HTTP retry headers create durable cooldown and transport errors never expose credentials',()=>{
+ const h=harness();h.c.UrlFetchApp.fetch=()=>({getResponseCode:()=>429,getContentText:()=>'',getAllHeaders:()=>({'Retry-After':'7200'})});
+ assert.throws(()=>h.c.pubHttp_('https://api.openalex.org/works','OpenAlex'),/HTTP 429/);assert.equal(h.c.pubProviderWait_('OpenAlex',[],0),7200000);
+ h.c.UrlFetchApp.fetch=()=>{throw new Error('Transport error https://provider?api_key=private-value');};assert.throws(()=>h.c.pubHttp_('https://example.org','Crossref'),e=>e.retryable && e.message==='Crossref request interrupted');
+ h.properties.set('SERPAPI_API_KEY','private-value');assert.equal(h.c.pubLogText_('private-value'),'[REDACTED]');
+});
+test('Crossref enrichment keeps throttled records pending beyond three attempts and honors cooldown',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.sheets.get('ScanStatus').rows.slice(1).forEach(r=>r[4]='Complete');
+ const p=h.c.pubNormalize_({...raw,date:'2026',abstract:''},source);p.note='Crossref retry attempts: 3';h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);
+ h.c.UrlFetchApp.fetch=()=>({getResponseCode:()=>429,getContentText:()=>'',getAllHeaders:()=>({'Retry-After':'3600'})});
+ const result=h.c.enrichPublicationMetadata();assert.equal(result.pending,true);assert.equal(result.nextDelayMs,3600000);assert.equal(h.sheets.get('PublicationData').rows[1][12],'false');
+ h.c.UrlFetchApp.fetch=()=>{throw new Error('Cooldown must suppress request');};assert.equal(h.c.enrichPublicationMetadata().pending,true);
+});
+test('recovery requeues only supported Scholar failures and preserves cursors, counts, data and delivery',()=>{
+ const h=harness();h.c.initializePublications();serpMock(h);
+ const rows=h.sheets.get('ScanStatus').rows;rows[1]=['s1','m1','Google Scholar','https://scholar.google.com/citations?user=scholar1','Blocked','100',12,1,'','Google Scholar access challenge'];
+ rows[2]=['s2','m2','Scopus','https://scopus.com/authid/detail.uri?authorId=123','Error','25',4,1,'','Scopus HTTP 307'];
+ const before=JSON.stringify(h.sheets.get('PublicationData').rows),ledger=JSON.stringify(h.logSheets.get('NewsletterDelivery').rows);
+ const result=h.c.recoverPublicationSources();assert.equal(result.requeued,1);assert.equal(result.accessRequired,1);assert.equal(rows[1][5],'100');assert.equal(rows[1][6],'12');assert.equal(rows[2][4],'Blocked');
+ assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows),before);assert.equal(JSON.stringify(h.logSheets.get('NewsletterDelivery').rows),ledger);
+});
+test('exact Scholar citation recovery adds precise metadata without guessing DOI or replacing identity',()=>{
+ const h=harness({currentScope:true});const s=serpMock(h,{profile:{citation:{title:'Satellite recovery',authors:'Alice Author, Bob Author',publication_date:'2026/7/3',conference:'Space Conference',description:'Satellite orbit experiment'},search_parameters:{author_id:'scholar1',citation_id:'scholar1:paper'}}});
+ const p=h.c.pubNormalize_({id:'https://scholar.google.com/citations?user=scholar1&citation_for_view=scholar1%3Apaper',title:'Satellite recovery',date:'2026',authors:['A Author','B Author'],link:s.url},s),key=p.key,provenance=JSON.stringify(p.provenance);
+ assert.equal(h.c.pubSerpScholarMetadata_(p),true);assert.equal(p.date,'2026-07-03');assert.equal(p.venue,'Space Conference');assert.equal(p.abstract,'Satellite orbit experiment');assert.equal(p.doi,'');assert.equal(p.key,key);assert.equal(JSON.stringify(p.provenance),provenance);
+});
+test('Scholar metadata rejects other citation and title and quota leaves enrichment unfinished',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.sheets.get('ScanStatus').rows.slice(1).forEach(r=>r[4]='Complete');
+ const s=serpMock(h,{account:{plan_searches_left:0}}),p=h.c.pubNormalize_({id:'https://scholar.google.com/citations?citation_for_view=scholar1%3Apaper',title:'Satellite recovery',date:'2026',link:s.url},s);
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);const result=h.c.enrichPublicationMetadata();assert.equal(result.pending,true);assert.equal(h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]).enriched,false);
+ serpMock(h,{profile:{citation:{title:'Unrelated'},search_parameters:{author_id:'scholar1',citation_id:'scholar1:paper'}}});assert.throws(()=>h.c.pubSerpScholarMetadata_(p),/identity mismatch/);
+});
+test('identity extension appends stable Crossref searches and retains original scan checkpoints',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.sheets.get('ScanStatus').rows[1][5]='saved-cursor';
+ h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{orcid:'0000-0003-2198-3539',evidence:'Verified institutional page'}}));
+ assert.equal(h.c.pubReconcileCrossrefSources_().added,1);assert.equal(h.sheets.get('ScanStatus').rows[1][5],'saved-cursor');assert.equal(h.c.pubReconcileCrossrefSources_().added,0);
+ const s=h.c.pubCatalog_().find(s=>s.id==='m1-crossref-identity-01');let requested;
+ h.c.UrlFetchApp.fetch=url=>{requested=url;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({message:{items:[{DOI:'10.1234/orcid',title:['Exact identity'],author:[{given:'M',family:'One',ORCID:'https://orcid.org/0000-0003-2198-3539'}],published:{'date-parts':[[2026]]}}],'total-results':1}})};};
+ const page=h.c.pubAcquirePage_(s,'');assert.equal(page.items.length,1);assert.ok(requested.includes('filter=orcid:0000-0003-2198-3539,from-pub-date:2026-01-01'));assert.equal((requested.match(/filter=/g)||[]).length,1);
+ h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{aliases:['Another Person']}}));assert.throws(()=>h.c.pubMemberIdentity_('m1'),/requires evidence/);
+});
+test('initial Scholar evidence applies only to its pinned profile, never Crossref initials',()=>{
+ const h=harness();const s=serpMock(h,{profile:{author:{name:'M One',affiliations:'Technion'}}});
+ h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{scholarNames:['M One'],scholarId:'scholar1',evidence:'Original verified catalog profile'}}));assert.equal(h.c.pubAcquirePage_(s,'').items.length,1);
+ assert.throws(()=>h.c.pubAcquirePage_({...s,url:'https://scholar.google.com/citations?user=wrong'},''),/identity unverified/);
+});
+test('Scholar transient failures stop after bounded retries while quota waits remain resumable',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.sheets.get('ScanStatus').rows.slice(1).forEach(r=>r[4]='Complete');
+ const s=serpMock(h,{profile:{error:'temporary failure'}}),p=h.c.pubNormalize_({id:'https://scholar.google.com/citations?citation_for_view=scholar1%3Apaper',title:'Satellite recovery',date:'2026',link:s.url},s);
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);
+ assert.equal(h.c.enrichPublicationMetadata().pending,true);h.advance(60000);assert.equal(h.c.enrichPublicationMetadata().pending,true);h.advance(60000);
+ assert.equal(h.c.enrichPublicationMetadata().pending,false);assert.match(h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]).note,/Scholar: SerpAPI search unavailable/);
+ const h2=harness({currentScope:true});h2.c.initializePublications();h2.sheets.get('ScanStatus').rows.slice(1).forEach(r=>r[4]='Complete');
+ const s2=serpMock(h2,{account:{plan_searches_left:0}}),p2=h2.c.pubNormalize_({id:'https://scholar.google.com/citations?citation_for_view=scholar1%3Apaper',title:'Satellite recovery',date:'2026',link:s2.url},s2);p2.note='Scholar retry attempts: 10';h2.c.pubWrite_('PublicationData',[h2.c.pubToRow_(p2)]);
+ assert.equal(h2.c.enrichPublicationMetadata().pending,true);assert.equal(h2.c.pubFromRow_(h2.sheets.get('PublicationData').rows[1]).enriched,false);
+});
+test('merged OpenAlex identities require matching-author publication evidence and retain incomplete coverage',()=>{
+ const h=harness();h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{orcid:'0000-0003-2198-3539',openalexRequireEvidence:true,evidence:'Verified institutional identity'}}));
+ const author={id:'https://openalex.org/A123',display_name:'Member One'},make=(id,authorship)=>({id,title:'Satellite '+id,authorships:[{author,...authorship}],publication_year:2026});
+ h.c.pubHttp_=()=>JSON.stringify({meta:{count:5,next_cursor:null},results:[make('correct',{raw_orcid:'https://orcid.org/0000-0003-2198-3539'}),make('affiliation',{institutions:[{display_name:'Technion'}]}),make('wrong',{raw_orcid:'https://orcid.org/0000-0001-6969-0634',institutions:[{display_name:'Technion'}]}),make('missing',{}),{...make('coauthor',{}),authorships:[{author},{author:{id:'https://openalex.org/A999'},institutions:[{display_name:'Technion'}]}]}]});
+ const page=h.c.pubOpenAlexPage_(source,'');assert.deepEqual([...page.items].map(w=>w.id),['correct','affiliation']);assert.equal(page.complete,false);assert.equal(page.partial,true);assert.match(page.detail,/3 records excluded/);
+});
+test('known wrong author matches retain stored associations, provenance and delivery history while leaving active output',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{excludedPublicationIds:['10.1234/abc'],evidence:'Publisher author identity contradicts member'}}));
+ const p=h.c.pubNormalize_({...raw,date:'2026',abstract:'Space satellite'},source);h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);const before=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);const ledger=JSON.stringify(h.logSheets.get('NewsletterDelivery').rows);
+ assert.equal(h.c.recoverPublicationSources().identityQuarantined,1);const after=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);assert.equal(after.key,before.key);assert.deepEqual([...after.memberIds],[...before.memberIds]);assert.equal(JSON.stringify(after.provenance),JSON.stringify(before.provenance));assert.equal(after.enriched,before.enriched);
+ assert.equal(h.c.classifyAvailablePublications().publications,0);assert.equal(h.sheets.get('PublicationData').rows.length,2);assert.equal(JSON.stringify(h.logSheets.get('NewsletterDelivery').rows),ledger);assert.equal(h.c.pubPendingEnrichment_([after]),0);
+});
+function arxivMock(h,{id='2608.07357',title='Satellite recovery',authors=['Alice Author'],summary='Complete satellite telescope abstract',published='2026-08-07T15:56:27Z'}={}) {
+ const entry={getChildText:key=>({id:'https://arxiv.org/abs/'+id+'v1',title,summary,published}[key]),getChildren:()=>authors.map(name=>({getChildText:()=>name}))};
+ h.c.XmlService={getNamespace:()=>({}),parse:()=>({getRootElement:()=>({getChildren:()=>[entry]})})};
+ h.c.pubHttp_=url=>{h.fetches.push(url);return '<feed/>';};
+}
+test('exact arXiv metadata preserves DOI and precise publication date, adds provenance and rejects unrelated identity',()=>{
+ const h=harness({currentScope:true});arxivMock(h);const p=h.c.pubNormalize_({id:'known',title:'Satellite recovery',doi:'10.48550/arxiv.2608.07357',date:'2026-07-13',authors:['Alice Author'],abstract:'Short excerpt',type:'Unknown'},source),key=p.key;
+ assert.equal(h.c.pubArxivMetadata_(p),true);assert.equal(p.abstract,'Complete satellite telescope abstract');assert.equal(p.date,'2026-07-13');assert.equal(p.doi,'10.48550/arxiv.2608.07357');assert.equal(p.key,key);assert.equal(p.provenance[0].id,'known');assert.equal(p.provenance[1].platform,'arXiv');assert.ok(h.fetches[0].endsWith('id_list=2608.07357'));
+ arxivMock(h,{title:'Unrelated'});assert.throws(()=>h.c.pubArxivMetadata_(p),/publication identity mismatch/);arxivMock(h,{authors:['Another Person']});assert.throws(()=>h.c.pubArxivMetadata_(p),/author identity mismatch/);
+ const count=h.fetches.length;assert.equal(h.c.pubArxivMetadata_(p,'https://untrusted.example/abs/2608.07357'),false);assert.equal(h.fetches.length,count);
+});
+test('repository recovery fills failed Crossref arXiv abstract without resetting completion or existing provenance',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();arxivMock(h);const p=h.c.pubNormalize_({id:'known',title:'Satellite recovery',doi:'10.48550/arxiv.2608.07357',date:'2026',authors:['Alice Author'],abstract:''},source);p.enriched=true;p.note='Crossref: Crossref HTTP 404';h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);
+ assert.equal(h.c.recoverPublicationSources().repositoryRecovered,1);const after=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);assert.equal(after.enriched,true);assert.equal(after.provenance[0].id,'known');assert.equal(after.abstract,'Complete satellite telescope abstract');assert.match(after.note,/Crossref HTTP 404/);assert.equal(h.c.recoverPublicationSources().repositoryRecovered,0);
+});
+test('Scholar repository references survive storage and recover during collection without spending exhausted SerpAPI quota',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();const s=serpMock(h,{account:{plan_searches_left:0}});arxivMock(h,{authors:['Member One','Alice Author']});
+ const p=h.c.pubNormalize_({id:'https://scholar.google.com/citations?citation_for_view=scholar1%3Apaper',title:'Satellite recovery',date:'2026',authors:['M One'],arxivId:'2608.07357'},s);h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);
+ const states=JSON.stringify(h.sheets.get('ScanStatus').rows);assert.equal(h.c.recoverPublicationSources().scholarMetadataRecovered,1);const after=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);assert.equal(after.doi,'');assert.equal(after.key,p.key);assert.equal(after.enriched,true);assert.equal(after.provenance[0].arxivId,'2608.07357');assert.equal(after.abstract,'Complete satellite telescope abstract');assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),states);assert.equal(h.fetches.filter(url=>url.includes('/search.json')).length,0);
+});
+test('partial provider refresh preserves a recovered full author list and completed work',()=>{
+ const h=harness(),old=h.c.pubNormalize_({...raw,authors:['Alice Author','Bob Author']},source);old.enriched=true;
+ const incoming=h.c.pubNormalize_({...raw,authors:['A Author','B Author','...'],authorsTruncated:true},source);
+ const merged=h.c.pubMerge_(old,incoming);assert.deepEqual([...merged.authors],['Alice Author','Bob Author']);assert.equal(merged.enriched,true);assert.doesNotMatch(merged.note,/truncated authors/);
+ const restored=h.c.pubMerge_(incoming,old);assert.deepEqual([...restored.authors],['Alice Author','Bob Author']);assert.doesNotMatch(restored.note,/truncated authors/);
+});
+test('oversized non-author field is held explicitly while safe publications and other sources persist',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();const big='x'.repeat(50000);
+ h.c.pubState_('Collection query scope','2026+');
+ h.c.pubAcquirePage_=(s,cursor)=>({items:[{...raw,id:s.id,title:'Satellite safe study '+s.id,doi:s.id==='s1'?'10.1234/safe1':'10.1234/safe2',date:'2026'},...(s.id==='s1'?[{...raw,id:'oversized',doi:'10.1234/oversized',date:'2026',abstract:big}]:[])],next:'',complete:true,detail:'Test page'});
+ const states=h.sheets.get('ScanStatus').rows;states[1][5]='saved-cursor';states[1][6]=7;const result=h.c.continuePublicationCollection();const held=h.sheets.get('ScanStatus').rows[1];
+ assert.equal(held[4],'Blocked');assert.equal(held[5],'saved-cursor');assert.equal(held[6],'7');assert.match(held[9],/cell capacity.*valid records saved/);assert.equal(h.sheets.get('PublicationData').rows.length,3);assert.equal(result.pending,0);assert.equal(h.sheets.get('ScanStatus').rows[2][4],'Complete');assert.ok(!h.sheets.get('PublicationData').rows.some(r=>r[8]==='10.1234/oversized'));
+});
+test('approved author overflow retains all names across collection, reread, replay and classification',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.c.pubState_('Collection query scope','2026+');
+ const authors=Array.from({length:5275},(_,i)=>'Full Author Name '+i);
+ h.c.pubAcquirePage_=s=>({items:[{...raw,id:s.id,doi:'10.1234/overflow',date:'2026',authors}],complete:true,detail:'Full author list'});
+ h.c.continuePublicationCollection();const row=h.sheets.get('PublicationData').rows[1];
+ assert.ok(row[6].length<49000);assert.match(row[6],/PREVIEW ONLY.*5275-author list/);
+ h.c.pubResetRecoveryCache_();assert.deepEqual([...h.c.pubFromRow_(row).authors],authors);
+ const overflow=JSON.stringify(h.sheets.get('AuthorsOverflow').rows);
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(h.c.pubFromRow_(row))]);assert.equal(JSON.stringify(h.sheets.get('AuthorsOverflow').rows),overflow);
+ h.c.classifyAvailablePublications();assert.match(h.sheets.get('Publications').rows[1][4],/PREVIEW ONLY/);
+ h.c.cleanPublicationNames();h.c.pubResetRecoveryCache_();assert.deepEqual([...h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]).authors],authors);
+});
+test('author overflow storage failure prevents publication persistence and cursor advancement',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();h.c.pubState_('Collection query scope','2026+');
+ h.sheets.get('AuthorsOverflow').getRange=()=>({setNumberFormat(){return this;},setValues(){throw new Error('Overflow write unavailable');},getValues:()=>[['Publication key','Author list hash','Chunk','Authors','Total authors']]});
+ h.c.pubAcquirePage_=()=>({items:[{...raw,date:'2026',authors:Array.from({length:5275},(_,i)=>'Author long name '+i)}],next:'advanced'});
+ assert.throws(()=>h.c.continuePublicationCollection(),/Overflow write unavailable/);assert.equal(h.sheets.get('PublicationData').rows.length,1);assert.equal(h.sheets.get('ScanStatus').rows[1][5],'');
+});
+test('missing or damaged overflow never presents preview as a full list',()=>{
+ const h=harness();h.c.initializePublications();const p=h.c.pubNormalize_({...raw,authors:Array.from({length:5275},(_,i)=>'Author long name '+i)},source);
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);const row=h.sheets.get('PublicationData').rows[1];
+ h.sheets.get('AuthorsOverflow').rows.pop();h.c.pubResetRecoveryCache_();assert.throws(()=>h.c.pubFromRow_(row),/integrity mismatch|unavailable/);
+});
+test('exact repository recovery tolerates a removed indefinite article only with ID and author proof',()=>{
+ const h=harness();arxivMock(h,{id:'2603.05363',title:'Comprehensive Approach to Directly Addressing Estimation Delays in Stochastic Guidance',authors:['Liraz Mudrik','Yaakov Oshman']});
+ const title='A Comprehensive Approach to Directly Addressing Estimation Delays in Stochastic Guidance';
+ const p=h.c.pubNormalize_({id:'known',title,doi:'10.48550/arxiv.2603.05363',date:'2026',authors:['Liraz Mudrik','Y. Oshman']},source);
+ assert.equal(h.c.pubArxivMetadata_(p),true);assert.equal(p.title,title);assert.equal(p.doi,'10.48550/arxiv.2603.05363');assert.deepEqual([...p.authors],['Liraz Mudrik','Yaakov Oshman']);
+ arxivMock(h,{id:'2603.05363',title:'Different Comprehensive Approach',authors:['Liraz Mudrik']});assert.throws(()=>h.c.pubArxivMetadata_(p),/publication identity mismatch/);
+ arxivMock(h,{id:'2603.05363',title:title.slice(2),authors:['Unrelated Author']});assert.throws(()=>h.c.pubArxivMetadata_(p),/author identity mismatch/);
+});
+test('reconciliation preserves existing presentation and skips the formatting call that timed out live',()=>{
+ const h=harness();h.c.initializePublications();const old=JSON.stringify(h.sheets.get('ScanStatus').rows);
+ h.sheets.forEach(sheet=>{sheet.setColumnWidths=()=>{throw new Error('Existing sheet formatting must be preserved');};});
+ h.logSheets.forEach(sheet=>{sheet.setColumnWidths=()=>{throw new Error('Existing log formatting must be preserved');};});
+ assert.equal(h.c.initializePublications().sources,4);assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),old);
+});
+test('observed Scholar mathematical title losses require an exact evidenced repository pair and full author proof',()=>{
+ const cases=[
+  ['2602.03600','Evidence for Many-Body States in NiPS Revealed by Angle-Resolved Photoelectron Spectroscopy','Evidence for Many-Body States in NiPS$_3$ Revealed by Angle-Resolved Photoelectron Spectroscopy'],
+  ['2609.08731','Stratified Wind Geometries of GRS 1915+ 105: Density Profiles and Radii','Stratified Wind Geometries of GRS 1915+105: Density Profiles and Radii'],
+  ['2608.30698','Constraining Baryonic Feedback at with the H Luminosity Function','Constraining Baryonic Feedback at $z\\sim 1$ with the H$α$ Luminosity Function'],
+  ['2607.05246','The emergence of X-ray emission lines during relativistic radio-jet formation in the changing-look active galactic nucleus 1ES 1927+ 654','The emergence of X-ray emission lines during relativistic radio-jet formation in the changing-look active galactic nucleus 1ES 1927+654'],
+  ['2604.10595','Low-ionization Metal Absorption at Confronting Cosmological Simulations with Observations','Low-ionization Metal Absorption at $0.7 \\lesssim z \\lesssim 2$ Confronting Cosmological Simulations with Observations'],
+  ['2607.24931','S301 and friends: Measuring the spin of Sgr A','S301 and friends: Measuring the spin of Sgr A*'],
+  ['2607.12664','Discovery of a star sensitive to the spin of Sgr A','Discovery of a star sensitive to the spin of Sgr A*'],
+  ['2602.09670','Talking with the Latents--how to convert your LLM into an astronomer','Talking with the Latents -- how to convert your LLM into an astronomer'],
+  ['2606.17594','Low-Thrust Orbital Differential Games with Speed Constraint Enforcement Using CostWeighting','Low-Thrust Orbital Differential Games with Speed Constraint Enforcement Using Cost Weighting'],
+  ['2608.24801','Supernova 1987A was a" failed supernova" twenty thousand years before its jet-driven explosion','Supernova 1987A was a "failed supernova" twenty thousand years before its jet-driven explosion'],
+  ['2602.09993','The supernova remnant J0450. 4-7050 possesses a jets-shaped point-symmetric morphology','The supernova remnant J0450.4-7050 possesses a jets-shaped point-symmetric morphology']
+ ];
+ for(const [id,saved,title] of cases){
+  const h=harness();arxivMock(h,{id,title});const p=h.c.pubNormalize_({id:'saved',title:saved,date:'2026',authors:['Alice Author']},source);
+  assert.equal(h.c.pubArxivMetadata_(p,'https://arxiv.org/abs/'+id),true);assert.equal(p.title,saved);assert.equal(p.doi,'');
+  assert.equal(h.c.pubRepositoryTitleMatches_(saved,title,'2601.99999'),false);
+  arxivMock(h,{id,title:title+' unrelated extension'});assert.throws(()=>h.c.pubArxivMetadata_(p,'https://arxiv.org/abs/'+id),/publication identity mismatch/);
+  arxivMock(h,{id,title,authors:['Unrelated Author']});assert.throws(()=>h.c.pubArxivMetadata_(p,'https://arxiv.org/abs/'+id),/author identity mismatch/);
+ }
+});
+test('saved repository recovery bypasses a Scholar quota only through exact repository IDs and preserves completed work and source cursors',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();arxivMock(h);
+ const p=h.c.pubNormalize_({id:'known',title:'Satellite recovery',date:'2026',authors:['Alice Author']},source);
+ p.provenance.push({platform:'Google Scholar',arxivId:'2608.07357'});p.enriched=true;
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(p)]);const scan=JSON.stringify(h.sheets.get('ScanStatus').rows);
+ h.c.pubDeferProvider_('Google Scholar',3600000);
+ const r=h.c.recoverSavedRepositoryMetadata();assert.equal(r.recovered,1);assert.equal(r.pending,0);
+ const after=h.c.pubFromRow_(h.sheets.get('PublicationData').rows[1]);assert.equal(after.enriched,true);assert.equal(after.key,p.key);assert.equal(after.doi,'');assert.deepEqual([...after.memberIds],[...p.memberIds]);
+ assert.equal(JSON.stringify(h.sheets.get('ScanStatus').rows),scan);assert.equal(h.c.recoverSavedRepositoryMetadata().attempted,0);
+});
+
+test('reviewed astronomy and orbital terminology establishes explicit subjects',()=>{
+ const {c}=harness();
+ for(const title of ['The bound origin of low-mass stellar binaries','Crab Nebula jets','The Early R-Process Nucleosynthesis Scenarios','Cosmic Web Environment','NGC 3516 Revealed by XRISM','Mrk 335 with XMM-Newton','NuSTAR data in RS Oph','Perseus cluster core','Wind in GX 13+1','AGN Corona','Mars-Deimos system','Harmonic decomposition for eccentric orbits','Orbital Linear-Quadratic Differential Games'])assert.equal(c.pubSpaceDecision_({title}).value,'Yes',title);
+ for(const title of ['X-ray spectroscopy of materials','A generic disk wind model','Powered descent guidance','Optimal soft landing guidance','Atomic orbitals and orbital elements','Electron orbitals in an eccentric orbit model'])assert.equal(c.pubSpaceDecision_({title}).value,'No',title);
+ assert.equal(c.pubSpaceDecision_({title:'Short periodic J2 corrections',abstract:'This paper presents a new orbit propagation method.'}).value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'A generic method',abstract:'XRISM provides relevant context. We develop a general optimization algorithm.'}).value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A method',abstract:'This method could be applied to XRISM in future work.'}).value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A model',abstract:'I analyze images of the Crab Nebula.'}).value,'Yes');
+});
+test('only explicit manual classifications override rules, including conservative guidance cases',()=>{
+ const {c}=harness();
+ assert.equal(c.pubSpaceDecision_({title:'Powered descent guidance'},'Yes space').value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'Spacecraft dynamics'},'No space').value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A generic method'},'duplicate').value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A generic method'},'check if Yes space').value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A generic method'},'Unavailavble Link').value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'A generic method'},'Yes space').version,'manual-review-1');
+ assert.throws(()=>c.pubSpaceDecision_({title:'Spacecraft'},'Yes space\nNo space'),/Conflicting manual/);
+});
+test('classification keeps manual review notes attached to DOI when publications reorder',()=>{
+ const h=harness();h.c.initializePublications();h.c.pubQueueNewsletter_=()=>{};
+ const a=h.c.pubNormalize_({...raw,title:'Powered descent guidance',doi:'10.1234/review-a'},source),b=h.c.pubNormalize_({...raw,title:'Satellite dynamics',doi:'10.1234/review-b'},source);
+ h.c.pubWrite_('PublicationData',[b,a].map(h.c.pubToRow_));
+ const sheet=h.sheets.get('Publications');sheet.rows[0][9]='manual review';
+ const row=p=>[p.members.join('\n'),p.title,p.link,p.date,p.authors.join('\n'),p.venue,p.doi,p.type,'No'];
+ sheet.rows.push([...row(a),'Yes space'],[...row(b),'No space']);
+ h.c.classifyAvailablePublications();
+ assert.equal(sheet.rows[1][6],b.doi);assert.equal(sheet.rows[1][9],'No space');assert.equal(sheet.rows[1][8],'No');
+ assert.equal(sheet.rows[2][6],a.doi);assert.equal(sheet.rows[2][9],'Yes space');assert.equal(sheet.rows[2][8],'Yes');
+ assert.equal(h.sheets.get('Classification').rows[2][3],'manual-review-1');
+});
+test('journal preference transfers duplicate annotations through old identity aliases',()=>{
+ const h=harness();h.c.initializePublications();h.c.pubQueueNewsletter_=()=>{};
+ const journal=h.c.pubNormalize_({...raw,title:'Powered descent guidance',doi:'10.1234/journal',venue:'Journal of Guidance'},source);
+ const repository=h.c.pubNormalize_({...raw,title:journal.title,doi:'10.13016/repository',venue:'University repository'},source);
+ h.c.pubWrite_('PublicationData',[journal,repository].map(h.c.pubToRow_));
+ const sheet=h.sheets.get('Publications');sheet.rows[0][9]='manual review';sheet.rows.push(['Member One',repository.title,repository.link,repository.date,'A','University repository',repository.doi,'article','No','Yes space']);
+ h.c.classifyAvailablePublications();assert.equal(sheet.rows[1][6],journal.doi);assert.equal(sheet.rows[1][9],'Yes space');assert.equal(sheet.rows[1][8],'Yes');
+});
+test('unmatched and conflicting reviews stop before replacing classification or results',()=>{
+ const h=harness();h.c.initializePublications();const p=h.c.pubNormalize_(raw,source);h.c.pubWrite_('PublicationData',[p].map(h.c.pubToRow_));
+ const sheet=h.sheets.get('Publications');sheet.rows[0][9]='manual review';sheet.rows.push(['Member One','Missing paper','','2024','','','','article','No','Yes space']);
+ let before=JSON.stringify(sheet.rows);assert.throws(()=>h.c.classifyAvailablePublications(),/no matching publication/);assert.equal(JSON.stringify(sheet.rows),before);assert.equal(h.sheets.get('Classification').rows.length,1);
+ sheet.rows[1][1]=p.title;sheet.rows[1][6]=p.doi;sheet.rows[1][9]='Yes space\nNo space';before=JSON.stringify(sheet.rows);
+ assert.throws(()=>h.c.classifyAvailablePublications(),/Conflicting manual/);assert.equal(JSON.stringify(sheet.rows),before);assert.equal(h.sheets.get('Classification').rows.length,1);
+});
+test('A&A PDF document route normalizes before DOI identity, leaving other DOI suffixes intact',()=>{
+ const {c}=harness();assert.equal(c.pubProviderDoi_('https://doi.org/10.1051/0004-6361/202557710/pdf'),'10.1051/0004-6361/202557710');
+ assert.equal(c.pubDoi_('10.1051/0004-6361/202557710/pdf'),'10.1051/0004-6361/202557710/pdf');
+ assert.equal(c.pubDoi_('10.1234/valid/pdf'),'10.1234/valid/pdf');assert.equal(c.pubDoi_('10.1051/other/202557710/pdf'),'10.1051/other/202557710/pdf');
+ assert.equal(c.pubProviderDoi_('10.1234/valid/pdf'),'10.1234/valid/pdf');assert.equal(c.pubProviderDoi_('10.1051/other/202557710/pdf'),'10.1051/other/202557710/pdf');
+ const p=c.pubNormalize_({...raw,doi:'10.1051/0004-6361/202557710/pdf'},source);assert.equal(p.link,'https://doi.org/10.1051/0004-6361/202557710');assert.equal(p.key,'doi:10.1051/0004-6361/202557710');
+});
+test('reviewed title rendering variants merge without collapsing numbered studies',()=>{
+ const {c}=harness();
+ const title='Resolving the Outflows in PG 1211+143. I. The Fe–K Absorption Structure';
+ const journal=c.pubNormalize_({...raw,title,doi:'10.1234/rendered'},source);
+ const citation=c.pubNormalize_({...raw,id:'citation',title:title.replace('+143','+ 143'),doi:''},source);
+ assert.equal(c.pubDeduplicate_([journal,citation]).publications.length,1);
+ assert.equal(c.pubTitleIdentity_('Fe K$α$ Line'),c.pubTitleIdentity_('Fe K α Line'));
+ assert.equal(c.pubTitleIdentity_('Fe K$\\alpha$ Line'),c.pubTitleIdentity_('Fe Kα Line'));
+ assert.notEqual(c.pubTitleIdentity_(title),c.pubTitleIdentity_(title.replace('. I.','. II.')));
+ assert.notEqual(c.pubTitleIdentity_('PG 1211+143'),c.pubTitleIdentity_('PG 1211+144'));
 });

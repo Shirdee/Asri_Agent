@@ -10,7 +10,7 @@ function pubLogText_(value) {
   // Only bibliographic identifiers and operating metadata belong in logs.
   try {
     const properties = PropertiesService.getScriptProperties();
-    ['OPENALEX_API_KEY','SEMANTIC_SCHOLAR_API_KEY','SCOPUS_API_KEY'].forEach(key => {
+    ['OPENALEX_API_KEY','SEMANTIC_SCHOLAR_API_KEY','SCOPUS_API_KEY','SERPAPI_API_KEY'].forEach(key => {
       const secret = properties.getProperty(key);
       if (secret) {
         text = text.split(secret).join('[REDACTED]');
@@ -52,18 +52,32 @@ function pubDebug_(level, event, source, detail) {
     source && (source.id || source.doi) || '',source && source.platform || '',source && source.url || '',detail]);
 }
 function pubLoggedRun_(operation, phase, task) {
+  if (pubStopRequested_() && !['stopAllPublicationTasks','verifyPublicationLogging'].includes(operation)) return pubStoppedResult_();
   // Pipeline and its phase share a run ID; manual entrypoints get their own ID.
   const root = !pubLogContext_, previous = pubLogContext_ && pubLogContext_.phase;
-  if (root) pubLogContext_ = {id:Utilities.getUuid(),started:Date.now(),phase,failures:0,sheets:{}};
+  if (root) pubResetRecoveryCache_();
+  if (root) pubLogContext_ = {id:Utilities.getUuid(),started:Date.now(),phase,failures:0,sheets:{},
+    stopEpoch:PropertiesService.getScriptProperties().getProperty(ASRI_TASK_STOP_EPOCH)};
   pubLogContext_.phase = phase;
   if (root) pubSafeLog_('Runs',[formatAsriTimestamp(),pubLogContext_.id,operation,'Started',0,phase,'']);
   pubDebug_('INFO','OperationStarted',null,{operation});
   try {
-    const result = task();
-    pubDebug_('INFO','OperationCompleted',null,{operation,result});
-    if (root) pubSafeLog_('Runs',[formatAsriTimestamp(),pubLogContext_.id,operation,'Completed',Date.now()-pubLogContext_.started,result && result.phase || phase,result]);
+    let result = task();
+    const stopped = operation !== 'stopAllPublicationTasks' && operation !== 'verifyPublicationLogging' && pubStopRequested_();
+    if (stopped) result = pubStoppedResult_();
+    pubDebug_('INFO',stopped ? 'OperationStopped' : 'OperationCompleted',null,{operation,result});
+    if (root) pubSafeLog_('Runs',[formatAsriTimestamp(),pubLogContext_.id,operation,stopped ? 'Stopped' : 'Completed',Date.now()-pubLogContext_.started,result && result.phase || phase,result]);
     return result;
   } catch (error) {
+    if (error.publicationStopped) {
+      const result = pubStoppedResult_();
+      pubDebug_('INFO','OperationStopped',null,{operation,...result});
+      if (root) {
+        pubSafeLog_('Runs',[formatAsriTimestamp(),pubLogContext_.id,operation,'Stopped',Date.now()-pubLogContext_.started,phase,result]);
+        return result;
+      }
+      throw error;
+    }
     const detail = {message:error.message,stack:error.stack || ''};
     pubDebug_('ERROR','OperationFailed',null,{operation,...detail});
     if (root) pubSafeLog_('Runs',[formatAsriTimestamp(),pubLogContext_.id,operation,'Failed',Date.now()-pubLogContext_.started,phase,detail]);

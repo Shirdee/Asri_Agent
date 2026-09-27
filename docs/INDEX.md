@@ -18,10 +18,12 @@ Routes readers to Asri Agent's scope, implementation contracts, setup, and verif
 | Asri account and inspected publication catalog | [SOURCES.md](SOURCES.md) |
 | workbook configuration and deployment setup | [SETUP.md](SETUP.md) |
 | workbook menu, manual tasks, and running scripts | [MANUAL_TASKS.md](MANUAL_TASKS.md) |
-| combined manual enrichment and classification | [ARCHITECTURE.md](ARCHITECTURE.md#manual-enrichment-and-classification) |
+| whole pipeline and separate stages | [ARCHITECTURE.md](ARCHITECTURE.md#selected-stage-controller) |
 | persistent run history and debugging | [LOGGING.md](LOGGING.md) |
 | findings email, design, delivery history and activation | [NEWSLETTER.md](NEWSLETTER.md) |
 | test commands and coverage limits | [TESTING.md](TESTING.md) |
-| current evidence and next action | [STATUS.md](STATUS.md) |
+| manual review changes and held duplicates | [MANUAL_REVIEW_CHANGES.md](MANUAL_REVIEW_CHANGES.md) |
+| current evidence, acceptance and next owner | [STATUS.md](STATUS.md) |
+| collection recovery, identity evidence and free quotas | [COLLECTION_RECOVERY.md](COLLECTION_RECOVERY.md) |
 
 [Parent project index](../INDEX.md).

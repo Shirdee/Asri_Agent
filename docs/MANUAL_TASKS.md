@@ -9,30 +9,48 @@ Explains the workbook menu, manual publication actions, execution monitoring, an
 
 Reload Asri Publications in a desktop browser. The **Asri Agent** menu appears beside Help. First use can request Google authorization under Asri.
 
-The Flow & Commands tab gives nontechnical readers a short B2 English guide. Its editable flowchart explains collection, duplicate merging, space relevance, results, manual enrichment followed by classification, and progress tabs. Below it, all ten menu commands have brief descriptions and usage notes. The guide reflects processing from 2026 onward, automatic scraping then enrichment then classification, and the optional saved-data job; update it when the workflow or menu changes.
+The Flow & Commands tab explains the full pipeline, separate stages, progress tabs and all eleven commands. It is updated and read back for runtime 0.8.0/library 19. The four stage commands are visibly verified in the workbook menu.
+
+## RunStatus Dashboard
+
+Open RunStatus. **Current work** shows Phase, Current row and Last update. **Selected task** shows the requested mode and its status, followed by a short explanation of Running, Queued, Completed, Stopped or Error. Idle phase displays Idle (NA); the last-update display clears between batches. A completed selected task can coexist with other active maintenance work, so read Phase separately.
+
+**Open logs** in the title opens ASRI Scraper Logs. Below the operational area, **Good to know** groups progress/results, policy/sources, system/recovery and earlier manual-job history. Values and complete notes remain available; older errors are retained as history. New runtime fields appear automatically under Additional details.
+
+The dashboard is a live presentation, not a pasted status snapshot. Runtime data remains in hidden columns A:C under the unchanged Key / Value / Notes contract. Formula-driven display cells occupy D:F. Do not edit those formulas or reorder the source rows while a worker is active. View run status ignores blank source rows created by the longer display area. This layout does not select a task, reset progress or start processing.
 
 ## Menu Actions
 
 | Option | Behavior |
 |---|---|
-| View running scripts | Checks both ASRI projects for Running, Paused, and Delayed executions. Shows function names, local start times in Asia/Jerusalem in `dd/mm/yy HH:mm` format, elapsed seconds, and execution types. The checker itself is excluded. |
-| View run status | Reads RunStatus without changing data or starting collection. |
-| Collect next batch | Starts or continues the full pipeline; bounded background batches scrape, enrich, then classify automatically. |
-| Start enrichment and classification | Queues enrichment of unfinished saved 2026 and later records, continues in bounded batches, then classifies and refreshes both result tabs automatically. Collection attempts must finish first. Starts after at least one minute. |
-| Classify available data (snapshot) | Refreshes Publications and Classification from available metadata without advancing Pipeline phase; newly relevant unsent articles also enter the newsletter queue. |
-| Classify and publish finished import | Publishes 2026 and later results only after collection attempts and all in-scope enrichment finish; newly relevant unsent articles also enter the newsletter queue. |
-| Retry incomplete sources | Marks blocked, failed, or partial sources pending for another collection attempt; retains collected records and cursors. |
+| View running scripts | Checks both ASRI projects for Running, Paused and Delayed executions. Shows function names, Jerusalem start times, elapsed seconds and execution types. |
+| View run status | Reads RunStatus without starting processing. |
+| Stop all tasks | Cancels ASRI continuations. Active workers save their current request before stopping. Retains publications, checkpoints and delivery history. |
+| Run whole pipeline | Starts or resumes collection, enrichment and strict final classification automatically in bounded batches. |
+| Run collection only | Pauses the pipeline and collects from saved source progress. Stops before enrichment. |
+| Run enrichment only | Pauses the pipeline and enriches unfinished saved 2026+ publications. Unfinished sources are allowed. Stops before classification. |
+| Run classification only | Pauses the pipeline and refreshes Snapshot results from current stored metadata. No collection or enrichment. Existing newsletter policy can send newly relevant unsent items to Asri. |
+| Retry incomplete sources | Requeues blocked, failed or partial sources, preserving publications and cursors. Select collection or the pipeline afterward. |
 | Maintenance: Initialize / reconcile workbook | Validates output schemas and reconciles the source catalog. |
 | Maintenance: Clean member and author names | Migrates legacy name cells to plain text. |
+| Maintenance: Preview duplicate cleanup | Reads PublicationData and reports before/after/removed counts. Changes no workbook data; starts no processing or mail. |
 | Maintenance: Verify logging | Checks log schemas and appends verification events. |
 
-Manual batch actions use the runtime's existing script lock. An active writer produces a retry message. Large batches may take about three minutes. Completion/error dialogs appear after the runtime releases its lock. Opening the menu does not start work or create triggers. If a saved-data job is active, Collect next batch restores any missing job continuation, reports Queued, and resumes the full pipeline after that job. Last attempt changes only when a source is actually requested; saved-data enrichment/classification does not rescan sources. Google Sheets timeouts retain the saved job checkpoint and retry automatically. **Start enrichment and classification** creates a background continuation after validating saved data, so its Queued dialog reports job acceptance. Check RunStatus's `Manual enrichment and classification` row for Enrichment, Classification, Completed, or Error. It resumes provider retries and skips completed records; fatal errors stop the job. Repeating the command during an active job does not create duplicate continuations. Enrichment is also automatic in the normal collection flow. Active runtime/library operations also create a temporary activity cleanup check; normal completion removes it.
+Stage selection uses a short control lock independent of the data writer. The Queued dialog confirms acceptance; processing begins after at least one minute and waits if an older writer is still active. The old worker saves its current request before stopping. Repeating an active command restores a missing continuation without duplicating the task. Each selected stage continues until completion, provider deferral or an error. A completed separate stage leaves the full pipeline paused. Choose **Run whole pipeline** to resume all stages.
+
+RunStatus's **Selected task** identifies your requested mode. **Selected task status** reports Queued, Running, Completed, Stopped or Error. **Phase** shows the worker running now; while the old worker saves its current request, it can briefly remain Collection after you select Enrichment. **Pipeline phase** is the saved checkpoint for the full flow. Row-specific status writes prevent a collector from replaying stale job state. Script Properties are authoritative for selected-task control.
+
+Only collection changes source attempts/cursors. Enrichment preserves completed markers and older stored history. Classification reads stored metadata and preserves source progress. Snapshot results may have incomplete metadata or coverage; full-pipeline final classification waits for in-scope enrichment. Existing newsletter authorization and delivery safeguards still apply. Opening the menu does not start work or create processing triggers.
 
 Running-script results are a snapshot from Google's execution API, which may update with a delay. Scheduled future triggers are not running executions. Reopen the option to refresh. If a project cannot be checked, it is labeled unavailable rather than idle; its execution-dashboard link remains available. The monitor requests the read-only `script.processes` scope. The bound project's Cloud configuration must allow the Apps Script API for inline results.
 
 Execution monitoring and any supporting Cloud configuration must follow the [free-resource policy](PRD.md#free-resource-policy). Do not enable billing, add payment details, or activate paid services. API/Cloud setup approval does not authorize spending. If inline results cannot be enabled for free, retain the unavailable-status message and Google execution-dashboard links.
 
-Version 12 includes the separately requested findings newsletter. Both classification options and combined job completion can send newly relevant unsent articles to Asri itself after authorization. The combined update adds send-email and execution-account email permissions. Delivery and rendered email verification remain open; see [NEWSLETTER.md](NEWSLETTER.md). Snapshot classification preserves collection/manual-job continuations, while mail uses separate retry triggers.
+Classification retains the previously authorized findings newsletter policy. Newly relevant unsent 2026+ publications can be queued/sent to Asri itself. Existing sent markers and delivery history remain protected; see [NEWSLETTER.md](NEWSLETTER.md). Stage isolation separates collection, enrichment and classification; it does not change that communication policy.
+
+## Stop and Resume
+
+Stop records Tasks Stopped, marks an active selected task Stopped and cancels owned ASRI continuations. Pipeline phase remains the resumable checkpoint. An in-flight fetch or email cannot be recalled; workers save its result/receipt before exiting. Shared stop state blocks late continuations and retries. Choose any explicit stage or Run whole pipeline to resume saved progress. Runtime 0.8.0/library 19 is uploaded and source-verified. Menu visibility is verified; real stage switching and background completion have not been exercised for this release.
 
 ## Inline Monitoring Setup
 
@@ -44,14 +62,14 @@ The monitor queries each project on demand and does not poll in the background. 
 
 ## Implementation and Updates
 
-The workbook-bound menu project contains menu wrappers and the status viewer. It calls the existing standalone runtime through the `AsriRuntime` library pinned to verified version **14** (2026-onward scope, automatic scraping then enrichment then classification, optional saved-data enrichment/classification, local timestamps, live row activity, and newsletter integration). This version reads both plain-text and legacy JSON name cells and includes saved-progress recovery. Version 14 adds durable HTTP 429 retries, provider cooldowns and recovery of old terminal throttled source rows. All 252 catalog links remain included. Library-created locks and script properties belong to the runtime, so manual calls use the same lock and provider configuration as automatic calls. No second scraper copy or public endpoint is created.
+The workbook-bound menu project contains menu wrappers and the status viewer. It calls the existing standalone runtime through the `AsriRuntime` library pinned to verified version **19** (four explicit stage commands, durable task selection, pipeline pause, row-specific status writes, existing recovery and newsletter integration). This version reads both plain-text and legacy JSON name cells and includes saved-progress recovery. Version 14 adds durable HTTP 429 retries, provider cooldowns and recovery of old terminal throttled source rows. All 252 catalog links remain included. Library-created locks and script properties belong to the runtime, so manual calls use the same lock and provider configuration as automatic calls. No second scraper copy or public endpoint is created.
 
 Source lives in `menu/Menu.gs` and `menu/Running.gs`. `menu/appsscript.template.json` has placeholders; `menu/prepare.mjs` reads the ignored runtime `.clasp.json` and builds upload files in a separate directory containing the bound project's ignored `.clasp.json`. It generates the library binding and runtime ID there. Credentials are never included.
 
 After changing runtime behavior, upload and verify that runtime, create a new runtime version with the Asri CLI profile, then prepare and push the menu with that version. Runtime uploads alone do not update the menu's pinned library version. For menu-only changes, retain the verified runtime version:
 
 ```sh
-node menu/prepare.mjs /absolute/path/to/bound-project-directory 14
+node menu/prepare.mjs /absolute/path/to/bound-project-directory 19
 ```
 
 Run the preparation command from the ASRI project. Run the Asri `clasp push --force` command from the bound-project directory, never the runtime directory. The prepared allowlist uploads only the manifest, menu source, status source, and generated runtime ID. Reload the workbook after upload.

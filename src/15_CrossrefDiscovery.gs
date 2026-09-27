@@ -20,15 +20,20 @@ function pubCrossrefPage_(source, cursor) {
   const offset = Number(cursor || 0);
   if (!Number.isInteger(offset) || offset < 0 || offset > 10000) throw new Error('Invalid Crossref search offset');
   // Offset survives Apps Script continuations; Crossref cursors expire after five minutes.
-  const data = JSON.parse(pubHttp_(pubCrossrefSearchUrl_(source.memberName) + (ASRI_PUB.MIN_PUBLICATION_YEAR ? '&filter=from-pub-date:' + ASRI_PUB.MIN_PUBLICATION_YEAR + '-01-01' : '') + '&offset=' + offset, 'Crossref')).message;
+  const query = source.identityQuery ? source.url : pubCrossrefSearchUrl_(source.memberName);
+  const yearFilter = ASRI_PUB.MIN_PUBLICATION_YEAR ? (query.includes('&filter=') || query.includes('?filter=') ? ',from-pub-date:' : '&filter=from-pub-date:') + ASRI_PUB.MIN_PUBLICATION_YEAR + '-01-01' : '';
+  // An ORCID filter must remain one combined filter parameter.
+  const filteredQuery = query.includes('filter=orcid:') && yearFilter ? query.replace(/(filter=orcid:[^&]+)/,'$1' + yearFilter) : query + yearFilter;
+  const data = JSON.parse(pubHttp_(filteredQuery + '&offset=' + offset, 'Crossref')).message;
   if (!data || !Array.isArray(data.items) || !Number.isInteger(data['total-results']) || data['total-results'] < 0) throw new Error('Unexpected Crossref search response');
-  const names = pubCrossrefNames_(source.memberName).map(pubCrossrefNameKey_), items = [];
+  const identity = pubMemberIdentity_(source.memberId);
+  const names = pubCrossrefNames_(source.memberName).concat(identity.aliases || []).map(pubCrossrefNameKey_), items = [];
   for (const w of data.items) {
     // Affiliation must belong to the matching author, not another coauthor.
-    const matched = (w.author || []).some(a => names.includes(pubCrossrefNameKey_([a.given,a.family].filter(Boolean).join(' ') || a.name))
+    const matched = (w.author || []).some(a => (identity.orcid && String(a.ORCID || '').replace(/^https?:\/\/orcid.org\//,'') === identity.orcid) || names.includes(pubCrossrefNameKey_([a.given,a.family].filter(Boolean).join(' ') || a.name))
       && (a.affiliation || []).some(affiliation => /\btechnion\b/i.test(affiliation.name || '')));
     const doi = pubDoi_(w.DOI), title = (w.title || [])[0];
-    if (!matched || !doi || !title) continue;
+    if (!matched || !doi || !title || !pubMemberPublicationAllowed_(source.memberId,{doi,id:doi})) continue;
     const date = w['published-online'] || w['published-print'] || w.published || w.issued;
     const parts = date && date['date-parts'] && date['date-parts'][0];
     items.push({id:doi,doi,title,link:'https://doi.org/' + doi,
@@ -40,7 +45,7 @@ function pubCrossrefPage_(source, cursor) {
   const finished = data.items.length < 100 || next >= data['total-results'], capped = !finished && next > 10000;
   return {items,next:finished || capped ? '' : String(next),complete:false,partial:finished || capped,
     detail:'Crossref candidate search: ' + data.items.length + ' examined, ' + items.length + ' accepted; total ' + data['total-results']
-      + '; exact name and matching-author Technion affiliation required; missing affiliations/name variants excluded; '
+      + '; exact verified ORCID or exact name with matching-author Technion affiliation required; missing identity evidence excluded; '
       + (capped ? '10,000-offset API limit reached; remaining candidates unavailable' : finished ? 'search exhausted; bibliography coverage remains partial' : 'more candidates pending')};
 }
 function addCrossrefSources() {
@@ -70,7 +75,7 @@ function pubReconcileCrossrefSources_() {
     if (added.length) {
       pubWrite_('ScanStatus',states.concat(added));
       pubState_('Version',ASRI_PUB.VERSION,'Crossref discovery for every member; source workbook remains read-only');
-      pubState_('Crossref sources',sources.filter(s => s.platform === 'Crossref').length,'Exact member-name and matching-author Technion affiliation checks; partial coverage');
+      pubState_('Crossref sources',sources.filter(s => s.platform === 'Crossref').length,'Exact verified ORCID or member-name and matching-author Technion affiliation checks; partial coverage');
       pubState_('Pipeline phase','Collection',added.length + ' Crossref sources added; existing publication data and scan progress retained');
       pubState_('Collection coverage','Partial','Crossref candidate searches pending; source affiliation/name metadata can limit coverage');
       pubDebug_('INFO','CrossrefSourcesAdded',null,{added:added.length,sources:states.length+added.length});

@@ -23,7 +23,14 @@ Asri_Agent/
 │   ├── 14_RunLogging.gs             # append-only run history and source diagnostics
 │   ├── 15_CrossrefDiscovery.gs      # member searches, identity checks and scan reconciliation
 │   ├── 16_RunActivity.gs            # live phase, current row, update time and idle cleanup
-│   └── 17_PublicationNewsletter.gs  # findings email, durable delivery history and quota retries
+│   ├── 17_PublicationNewsletter.gs  # findings email, durable delivery history and quota retries
+│   ├── 18_CollectionRecovery.gs     # free Scholar access, identity extension and durable cooldowns
+│   ├── 19_AuthorsOverflow.gs        # approved complete author chunks and explicit previews
+│   ├── 20_TaskControl.gs            # shared cancellation and explicit task resumption
+│   ├── 21_StageControl.gs           # durable selection, separate stages and pipeline pause
+│   ├── 22_ExactAbstractRecovery.gs   # saved DOI abstracts and exact repository recovery
+│   └── 23_PublicationDeduplication.gs # exact-title DOI/journal preference and read-only preview
+├── config/                          # public, evidenced member identity extensions
 ├── tests/                           # local tests with mocked Google services
 ├── menu/                            # workbook-bound manual tasks and execution status
 │   ├── Menu.gs                      # command menu and continuation forwarding
@@ -39,6 +46,7 @@ Asri_Agent/
 │   ├── SOURCES.md                   # Asri Drive catalog and mapping findings
 │   ├── SETUP.md                     # CLI, live resources and resumption
 │   ├── MANUAL_TASKS.md              # workbook menu and running-script checks
+│   ├── COLLECTION_RECOVERY.md       # free provider recovery, preservation and open gates
 │   ├── TESTING.md                   # local commands and live verification gaps
 │   ├── LOGGING.md                   # Drive log files and debugging procedure
 │   ├── NEWSLETTER.md                # findings email design, delivery contract and activation
@@ -65,11 +73,16 @@ Read [project rules](AGENTS.md) first, then choose the relevant route.
 | implementation contracts | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | verified state and next action | [docs/STATUS.md](docs/STATUS.md) |
 | Crossref member discovery | [src/15_CrossrefDiscovery.gs](src/15_CrossrefDiscovery.gs) |
+| collection recovery and free provider evidence | [docs/COLLECTION_RECOVERY.md](docs/COLLECTION_RECOVERY.md) |
+| saved-record abstract and repository recovery | [src/22_ExactAbstractRecovery.gs](src/22_ExactAbstractRecovery.gs) |
 | publication adapters | [src/11_PublicationAdapters.gs](src/11_PublicationAdapters.gs) |
+| DOI and exact-title duplicate rules | [src/23_PublicationDeduplication.gs](src/23_PublicationDeduplication.gs) |
 | live phase and working row | [src/16_RunActivity.gs](src/16_RunActivity.gs) |
+| stop and resume ASRI tasks | [src/20_TaskControl.gs](src/20_TaskControl.gs) |
 | publication pipeline | [src/13_PublicationRuntime.gs](src/13_PublicationRuntime.gs) |
 | manual task menu and running-script viewer | [docs/MANUAL_TASKS.md](docs/MANUAL_TASKS.md) |
-| combined manual enrichment and classification | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#manual-enrichment-and-classification) |
+| whole pipeline and separate stages | [docs/MANUAL_TASKS.md](docs/MANUAL_TASKS.md) |
+| selected-task controller | [src/21_StageControl.gs](src/21_StageControl.gs) |
 | run history and debugging | [docs/LOGGING.md](docs/LOGGING.md) |
 | findings newsletter and delivery setup | [docs/NEWSLETTER.md](docs/NEWSLETTER.md) |
 | publication regressions | [tests/publications.test.js](tests/publications.test.js) |
