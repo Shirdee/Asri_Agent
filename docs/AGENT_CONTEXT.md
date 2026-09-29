@@ -7,6 +7,12 @@ updated: 2026-09-29
 
 Gives future agents the current publication requirements, resources, and safe resumption path.
 
+## Current Release and Git Handoff — 2026-09-29
+
+Runtime **0.8.8/library 29** is deployed and byte-verified; the workbook menu pins 29. `src/13_PublicationRuntime.gs` avoids repeated full PublicationData writes on later empty pages while retaining the initial canonicalization write and save-before-cursor order. `src/23_PublicationDeduplication.gs` indexes provider identities by DOI instead of comparing every prior record; equal-DOI and DOI-less bridge behavior is preserved. `tests/publications.test.js` covers both boundaries. **201 tests pass**, 120 randomized before/after cases match, and `git diff --check` passes. Live Apps Script timing under this version remains unverified. Read the newest [STATUS.md](STATUS.md) section for release evidence.
+
+The approved-list fix was local commit **`59c4e46`** on `main`; the latest release source and docs are committed locally as the next change. This Git repo has no remote; the requested push awaits the founder's repository URL or private-repository choice. RunStatus Version is 0.8.8, Phase is NA and the selected Pipeline task remains Completed. No collection, enrichment, classification, trigger or mail operation was started by this deployment.
+
 ## Latest Approved List State — 2026-09-29
 
 Runtime **0.8.7/library 28** is deployed and byte-verified; the bound menu pins 28. All **199 local tests pass**. The live Asri Publications workbook has **342 visible results, 149 Yes decisions, 8,359 stored and 8,017 deferred**. All 27 unique titles in the founder's approved DOCX appear with Yes: 26 articles and one accurately typed C3IEL `conference-abstract`. The July 2026 journal article is included. Five stored journal dates were corrected with provenance, three false negatives gained matching manual Classification evidence, and the C3IEL EGU26 record was added without merging its 2024/2025 counterparts. Visible DOIs are unique. See the newest [STATUS.md](STATUS.md) and [DECISIONS.md](DECISIONS.md) sections for scope and verification.

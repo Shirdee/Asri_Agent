@@ -7,6 +7,14 @@ updated: 2026-09-29
 
 Records verified implementation, live import progress, and unresolved coverage/classification limits.
 
+## Efficiency Refactor Release and Git State — 2026-09-29
+
+The founder requested a DRY efficiency refactor, then explicitly requested commit and deployment. Runtime **0.8.8/library 29** now contains the changes in `src/13_PublicationRuntime.gs` and `src/23_PublicationDeduplication.gs`: provider identities are indexed by DOI, redundant DOI/journal calculations and a duplicate `getLastRow()` call are removed, and later empty collection pages avoid a full PublicationData rewrite. The first successful page still canonicalizes and writes saved history; pages with records still persist data before advancing the cursor. No collection, enrichment, classification, mail or trigger operation was started for this release.
+
+`npm run validate` passed **201/201** checks. A 120-case randomized comparison produced identical deduplication output before and after the refactor. In one synthetic 4,000-record shared-provider case, deduplication measured about **92 ms before / 24 ms after**; this is not a live Apps Script timing claim. Runtime HEAD and immutable version 29 match all **21 local files byte-for-byte**. The bound menu's four files match upload readback and pin library 29. RunStatus Version was read back as **0.8.8**; Phase is **NA** and the selected Pipeline task remains **Completed**. Live collection timing and behavior under this version are unverified. The prior **199-test** figure below describes the deployed 0.8.7 checkpoint.
+
+The approved-list fix was committed locally on `main` as **`59c4e46`**; the current release source and documentation are committed in the same local repository. It has **no configured remote**. No matching Asri repository was visible under the signed-in GitHub account, so the earlier requested push remains pending a destination URL or an explicit choice to create a private repository. **Next owner: founder supplies the Git destination; DEV can then finish the pending push.**
+
 ## Approved List Reconciliation — 2026-09-29
 
 The founder requested that all entries in `ASRI space-related 2026 Jan-May journal articles.docx` appear in the scraper's approved results and explicitly included the July 2026 journal article and May 2026 C3IEL conference abstract. The live Publications sheet now has a **Yes** entry for all **27 unique titles**: **26 articles** and one accurately typed **conference-abstract**. The July article remains dated `2026-07`; the C3IEL abstract remains `conference-abstract`, so the existing article-only newsletter gate excludes it. No mail was sent.

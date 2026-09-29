@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Agent
@@ -23,7 +23,7 @@ Reload the output workbook. **Asri Agent** offers **Run whole pipeline**, **Run 
 
 Choose **Run classification only**, or run `classifyAvailablePublications` in the editor, to refresh results from stored metadata during collection or enrichment. Snapshot classification preserves collection cursors and Pipeline phase. Automatic final classification follows completed scraping and enrichment. Strict final classification refuses any unfinished in-scope enrichment. Missing abstracts and incomplete provider coverage remain explicit limitations.
 
-Operating timestamps display local Jerusalem `dd/mm/yy HH:mm`; publication dates retain provider precision. The current menu uses verified runtime library version **19**. Snapshot and final classification also queue newly relevant, unsent 2026+ items for the [findings newsletter](docs/NEWSLETTER.md) to Asri itself. Added email authorization, real inbox delivery, and email rendering remain unverified. Separate stages and switching are locally tested. Live Enrichment startup is observed; stage completion and switching remain unverified.
+Operating timestamps display local Jerusalem `dd/mm/yy HH:mm`; publication dates retain provider precision. The current menu pins verified runtime **0.8.8/library 29**. The latest live [approved-list reconciliation](docs/STATUS.md#approved-list-reconciliation--2026-09-29) has **27/27 approved titles marked Yes**, including the July journal article and an accurately typed C3IEL conference abstract. Snapshot and final classification queue newly relevant, unsent 2026+ **articles** for the [findings newsletter](docs/NEWSLETTER.md) to Asri itself; the conference abstract is excluded by that type rule. First-batch inbox receipt is verified, while rendered email-client QA remains open. The [efficiency refactor release](docs/STATUS.md#efficiency-refactor-release-and-git-state--2026-09-29) is deployed; live performance timing remains unverified.
 
 Local checks: `npm run validate`. See [setup](docs/SETUP.md), [classification and collection requirements](docs/PRD.md), [architecture](docs/ARCHITECTURE.md), and [verified status](docs/STATUS.md).
 

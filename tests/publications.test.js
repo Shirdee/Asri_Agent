@@ -56,6 +56,19 @@ test('deduplication removes normalized DOI collisions even when stored keys and 
  assert.equal(p.key,'doi:10.1234/abc');assert.equal(p.doi,'10.1234/abc');assert.equal(p.members.length,2);assert.equal(p.enriched,true);
  assert.ok(c.pubPublicationAliases_(p).includes('legacy-key'));assert.ok(c.pubPublicationAliases_(p).includes('another-legacy-key'));
 });
+test('provider identity groups keep distinct DOIs apart unless a DOI-less version links them',()=>{
+ const {c}=harness(), shared={platform:'Shared provider',id:'same-work'};
+ const first=c.pubNormalize_({...raw,id:'first',title:'First work',doi:'10.1234/first'},source);
+ const second=c.pubNormalize_({...raw,id:'second',title:'Second work',doi:'10.1234/second'},source);
+ const withoutDoi=c.pubNormalize_({...raw,id:'third',title:'Third work',doi:''},source);
+ for(const p of [first,second,withoutDoi]) p.provenance=[shared];
+ assert.equal(c.pubDeduplicate_([first,second]).publications.length,2);
+ for(const records of [[first,second,withoutDoi],[withoutDoi,second,first],[second,withoutDoi,first]]) {
+  const result=c.pubDeduplicate_(records);
+  assert.equal(result.publications.length,1);
+  assert.equal(result.removed,2);
+ }
+});
 test('verified Crossref journal date survives an older same-DOI discovery',()=>{
  const {c}=harness();
  const older=c.pubNormalize_({...raw,date:'2025-08-29',title:'Radio Emission from Broad Absorption Line Quasars'},source);
@@ -416,6 +429,17 @@ test('source failures are isolated, successful pages persist, and DOI uniqueness
 test('storage failure does not advance cursor or falsely report source success',()=>{
  const h=harness();h.c.initializePublications();h.c.pubAcquirePage_=()=>({items:[raw],next:'next',complete:false});const original=h.c.pubWrite_;
  h.c.pubWrite_=(n,r)=>{if(n==='PublicationData')throw new Error('Storage failed');return original(n,r);};assert.throws(()=>h.c.continuePublicationCollection(),/Storage failed/);assert.equal(h.sheets.get('ScanStatus').rows[1][5],'');
+});
+test('empty collection pages advance the cursor without repeating a full publication write',()=>{
+ const h=harness();h.c.initializePublications();h.sheets.get('ScanStatus').rows.slice(2).forEach(row=>row[4]='Complete');
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(h.c.pubNormalize_(raw,source))]);
+ const original=h.c.pubWrite_;let dataWrites=0,pages=0;
+ h.c.pubWrite_=(name,rows,...args)=>{if(name==='PublicationData')dataWrites++;return original(name,rows,...args);};
+ h.c.pubAcquirePage_=(_,cursor)=>{pages++;return cursor ? {items:[],complete:true} : {items:[],next:'next'};};
+ const result=h.c.continuePublicationCollection();
+ assert.equal(pages,2);assert.equal(result.publications,1);assert.equal(dataWrites,1);
+ assert.equal(h.sheets.get('ScanStatus').rows[1][4],'Complete');
+ assert.equal(h.c.pubRows_('PublicationData').length,1);
 });
 test('space positives cover astronomy, systems, environments and explicit method validation',()=>{
  const {c}=harness();for(const title of ['Astronomy of exoplanets','Evolution of galaxies','Black holes and supernovae','Planetary science','Orbital dynamics of spacecraft','GNSS navigation','Atmospheric re-entry of a spacecraft','Radiation effects in a lunar environment','Fluid flow in microgravity','Satellite attitude control'])assert.equal(c.pubSpaceDecision_({title}).value,'Yes',title);

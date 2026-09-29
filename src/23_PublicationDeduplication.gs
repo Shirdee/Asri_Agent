@@ -5,7 +5,8 @@ function pubTitleIdentity_(title) {
     .replace(/\bk\s+α/g,'kα').replace(/(\d)\s*\+\s*(?=\d)/g,'$1+').replace(/\s+/g,' ').trim();
 }
 function pubPublicationAliases_(p) {
-  return pubUnique_([p.key,pubDoi_(p.doi) ? 'doi:' + pubDoi_(p.doi) : '']
+  const doi = pubDoi_(p.doi);
+  return pubUnique_([p.key,doi ? 'doi:' + doi : '']
     .concat(p.provenance.filter(s => s.platform === 'ASRI deduplication').map(s => s.id)));
 }
 function pubJournalRank_(p) {
@@ -26,7 +27,10 @@ function pubJournalRank_(p) {
 function pubPreferredPublication_(a,b) {
   const doiA = pubDoi_(a.doi), doiB = pubDoi_(b.doi);
   if (!!doiA !== !!doiB) return doiA ? a : b;
-  if (doiA && pubJournalRank_(a) !== pubJournalRank_(b)) return pubJournalRank_(a) > pubJournalRank_(b) ? a : b;
+  if (doiA) {
+    const rankA = pubJournalRank_(a), rankB = pubJournalRank_(b);
+    if (rankA !== rankB) return rankA > rankB ? a : b;
+  }
   // Equal evidence keeps a stable identity, independent of discovery order.
   return a.key.localeCompare(b.key,'en') <= 0 ? a : b;
 }
@@ -62,9 +66,18 @@ function pubDeduplicate_(publications) {
   records.forEach((p,i) => {
     pubPublicationAliases_(p).forEach(alias => {if (aliases.has(alias)) join(i,aliases.get(alias));else aliases.set(alias,i);});
     p.provenance.filter(s => s.id && s.platform !== 'ASRI deduplication').forEach(s => {
-      const id = JSON.stringify([s.platform,s.id]), previous = providers.get(id) || [];
-      previous.forEach(j => {if (!p.doi || !records[j].doi || p.doi === records[j].doi) join(i,j);});
-      previous.push(i);providers.set(id,previous);
+      const id = JSON.stringify([s.platform,s.id]);
+      let group = providers.get(id);
+      if (!group) {group = {withoutDoi:undefined,byDoi:new Map()};providers.set(id,group);}
+      // A DOI-less version can bridge DOI variants; otherwise only equal DOIs share identity.
+      if (!p.doi) {
+        if (group.withoutDoi !== undefined) join(i,group.withoutDoi);
+        else {group.withoutDoi = i;group.byDoi.forEach(j => join(i,j));}
+      } else {
+        if (group.byDoi.has(p.doi)) join(i,group.byDoi.get(p.doi));
+        else group.byDoi.set(p.doi,i);
+        if (group.withoutDoi !== undefined) join(i,group.withoutDoi);
+      }
     });
     const title = pubTitleIdentity_(p.title);
     if (title) {const group=titles.get(title) || [];group.push(i);titles.set(title,group);}

@@ -1,11 +1,17 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Agent Testing
 
 Defines publication-specific checks, legacy regressions, and the limits of live verification.
+
+## Latest Local Validation — 2026-09-29
+
+Run `npm run validate` from the project root. The dependency-free Node VM suite passes **201/201 tests** for runtime **0.8.8/library 29**. New checks preserve distinct provider-associated DOIs unless a DOI-less version links them, and verify that empty collection pages advance the saved cursor without a second full PublicationData write. A deterministic 120-case randomized comparison against the prior committed deduplication code produced identical serialized outputs. One synthetic 4,000-record shared-provider benchmark measured roughly **92 ms before / 24 ms after**; it does not measure live Google Sheets latency or provider behavior. `git diff --check` passes. Runtime HEAD and immutable version 29 match all 21 local files; the bound menu's four files match readback and pin 29. RunStatus Version readback shows 0.8.8 with Phase NA and selected Pipeline Completed. No live processing was started to manufacture a performance result.
+
+The older test counts and deployment statements below are dated checkpoints. They do not supersede this local validation or the current live-release state in [STATUS.md](STATUS.md).
 
 ## Current-Data Cleanup Verification — 2026-09-27
 
@@ -21,7 +27,7 @@ All **195 checks pass**. Seven added regressions cover reviewed astronomy/orbit 
 
 All **188 checks pass**. New regressions cover normalized DOI collisions with inconsistent keys, DOI preference in either discovery order, journal versus repository/conference preference, university-hosted journal records, exact title boundaries, DOI-less ambiguity, stable ties, idempotence, archived-identity reimport, year filtering after version selection, read-only preview, storage rejection before writes, and Sent-versus-Pending newsletter aliases. Existing multi-publication pagination/scope/mail fixtures now use distinct titles so they continue testing their intended behavior under the new duplicate policy. Deployment readback verifies 21 runtime and four menu files. Current-sheet migration remains explicitly on hold.
 
-Run `npm run validate` from the project root. Node's built-in test runner loads Apps Script source in a VM; no runtime dependencies are required. The latest recorded combined run passed **123 tests** with zero failures for uploaded runtime 0.6.4. See [STATUS.md](STATUS.md) for current deployment and live verification evidence. Older counts/versions below describe rollout checkpoints.
+Node's built-in test runner loads Apps Script source in a VM; no runtime dependencies are required. The 0.6.4 checkpoint passed **123 tests** with zero failures. See [STATUS.md](STATUS.md) for current deployment and live verification evidence. Older counts/versions below describe rollout checkpoints.
 
 Full-catalog regressions simulate all 252 disabled profile links and 51 member searches across automatic batches, verifying 303 distinct visits and an unchanged source catalog. Throttle checks cover retries beyond three failures, saved-page resumption, provider cooldowns with other providers progressing, recovery of old terminal HTTP 429 rows, a 24-hour maximum delay and useful continuation scheduling. HTTP 5xx still stops after three failures; fatal pipeline errors still require explicit recovery. Four new throttle regressions failed against the previous implementation before the fix. These mocks do not prove live provider access or completion.
 

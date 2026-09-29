@@ -16,7 +16,8 @@ function pubSheet_(name) {
 }
 function pubRows_(name) {
   const sheet = pubSheet_(name);
-  return sheet.getLastRow() < 2 ? [] : sheet.getRange(2,1,sheet.getLastRow()-1,ASRI_PUB.HEADERS[name].length).getValues();
+  const lastRow = sheet.getLastRow();
+  return lastRow < 2 ? [] : sheet.getRange(2,1,lastRow-1,ASRI_PUB.HEADERS[name].length).getValues();
 }
 function pubWrite_(name, rows, manualReviews) {
   const sheet = pubSheet_(name), width = ASRI_PUB.HEADERS[name].length, old = sheet.getLastRow()-1;
@@ -221,7 +222,7 @@ function pubContinuePublicationCollection_() {
     pubRequeueRateLimitedSources_();
     const sources = pubCatalog_(), states = pubRows_('ScanStatus'), byId = new Map(states.map((r,i) => [r[0],i]));
     if (states.length !== sources.length || sources.some(s => !byId.has(s.id))) throw new Error('Catalog changed; run initializePublications to reconcile');
-    let publications = pubRows_('PublicationData').map(pubFromRow_), pages = 0;
+    let publications = pubRows_('PublicationData').map(pubFromRow_), pages = 0, publicationWriteDone = false;
     for (const source of sources) {
       const index = byId.get(source.id), row = states[index];
       if (row[1] !== source.memberId || row[2] !== source.platform || row[3] !== source.url) throw new Error('Catalog changed; run initializePublications');
@@ -250,8 +251,12 @@ function pubContinuePublicationCollection_() {
           break;
         }
         // Persist data before cursor. If interrupted, replaying the page only merges records.
-        publications = pubUpsert_(publications,incoming);
-        pubWrite_('PublicationData',publications.map(pubToRow_));
+        // The first page still canonicalizes saved history; later empty pages need no full-sheet rewrite.
+        if (incoming.length || !publicationWriteDone) {
+          publications = pubUpsert_(publications,incoming);
+          pubWrite_('PublicationData',publications.map(pubToRow_));
+          publicationWriteDone = true;
+        }
         if (oversized.length) {
           row[4] = 'Blocked'; row[7] = Number(row[7]) + 1; row[8] = new Date();
           row[9] = 'Workbook cell capacity requires founder storage decision; ' + incoming.length + ' valid records saved; ' + JSON.stringify(oversized) + '; cursor and completed count retained for safe replay';

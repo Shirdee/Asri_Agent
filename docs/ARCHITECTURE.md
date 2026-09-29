@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Publication Architecture
@@ -115,6 +115,8 @@ Operating timestamps display `dd/mm/yy HH:mm` in `Asia/Jerusalem`. ScanStatus st
 Each nonblank DOI normalizes to lowercase without a URL/doi prefix and forms the identity key. Duplicate discoveries merge members and provenance. Exact title identity uses Unicode NFKC, case folding and collapsed whitespace, without punctuation removal or fuzzy similarity. A same-title group with a DOI retains a DOI-bearing record. With multiple DOIs, prefer a journal version over repository/university database or conference versions. Rank the actual venue and provider metadata, not the acquisition platform. Equal ranks choose the lexically first key. Without any DOI, distinct provider identities remain separate. Full authors and abstracts remain protected by the existing cell-limit and overflow rules.
 
 `23_PublicationDeduplication.gs` groups normalized DOI/key aliases, provider promotions and eligible exact titles. Collection upserts use this policy; classification applies it before the year filter while leaving raw storage unchanged. Merges retain members, authors, abstracts and provenance; preferred versions retain their date, venue, type and link. Absorbed keys/DOIs live in `ASRI deduplication` provenance and become newsletter identity aliases. Sent or uncertain history takes precedence over redundant Pending entries. PublicationData/Publications writes reject duplicate normalized DOIs before changing cells. `previewPublicationDeduplication` returns proposed counts/mapping without writing.
+
+Runtime 0.8.8 keeps one representative per DOI for each provider identity. Equal DOI records join directly; a DOI-less version may bridge different DOI versions of that same provider identity. This replaces repeated comparisons with every earlier record while preserving the established grouping result. Collection's first successful page still canonicalizes and persists stored history. Later pages with no eligible records update ScanStatus without rewriting all PublicationData rows; any page with records writes them before its cursor advances. See [STATUS.md](STATUS.md) for deployment and verification evidence.
 
 ```mermaid
 flowchart TD
