@@ -2,7 +2,7 @@
 const ASRI_TASK_STOP = 'ASRI_TASKS_STOPPED';
 const ASRI_TASK_STOP_EPOCH = 'ASRI_TASK_STOP_EPOCH';
 const ASRI_TASK_HANDLERS = ['runPublicationPipeline','runEnrichmentAndClassification',
-  'runSelectedPublicationTask','retryPendingPublicationNewsletter','refreshPublicationActivity','runAsriScan'];
+  'runSelectedPublicationTask','retryScheduledFullPublicationPipeline','retryPendingPublicationNewsletter','refreshPublicationActivity','runAsriScan'];
 
 function pubTasksStopped_() {
   return !!PropertiesService.getScriptProperties().getProperty(ASRI_TASK_STOP);

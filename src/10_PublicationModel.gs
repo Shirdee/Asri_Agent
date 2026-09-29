@@ -1,6 +1,6 @@
 // Publication runtime uses a separate output workbook. The catalog is read-only.
 const ASRI_PUB = Object.freeze({
-  VERSION: '0.8.8',
+  VERSION: '0.8.9',
   MIN_PUBLICATION_YEAR: '2026',
   ENRICHMENT_ENABLED: true,
   SOURCE_ID: 'REPLACE_WITH_ASRI_SOURCE_ID',

@@ -1,6 +1,8 @@
 // A selected task is durable control state; RunStatus is its human-readable display.
 const ASRI_SELECTED_TASK = 'ASRI_SELECTED_PUBLICATION_TASK';
 const ASRI_SELECTED_HANDLER = 'runSelectedPublicationTask';
+const ASRI_MONTHLY_PIPELINE = Object.freeze({handler:'runScheduledFullPublicationPipeline',retryHandler:'retryScheduledFullPublicationPipeline',
+  days:[13,27],hour:18,timeZone:'Asia/Jerusalem'});
 function pubSelectedTask_() {
   const raw = PropertiesService.getScriptProperties().getProperty(ASRI_SELECTED_TASK);
   return raw ? JSON.parse(raw) : null;
@@ -42,13 +44,77 @@ function startFullPublicationPipeline() { return pubSelectPublicationTask_('Pipe
 function startCollectionOnly() { return pubSelectPublicationTask_('Collection'); }
 function startEnrichmentOnly() { return pubSelectPublicationTask_('Enrichment'); }
 function startClassificationOnly() { return pubSelectPublicationTask_('Classification'); }
-function pubSelectPublicationTask_(mode) {
+function installTwiceMonthlyPublicationPipeline() {
+  if (Session.getEffectiveUser().getEmail().toLowerCase() !== ASRI_NEWSLETTER.RECIPIENT) throw new Error('Install the schedule as the Asri account');
+  const existing = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_MONTHLY_PIPELINE.handler), created = [];
+  try {
+    ASRI_MONTHLY_PIPELINE.days.forEach(day => created.push(ScriptApp.newTrigger(ASRI_MONTHLY_PIPELINE.handler).timeBased()
+      .onMonthDay(day).atHour(ASRI_MONTHLY_PIPELINE.hour).inTimezone(ASRI_MONTHLY_PIPELINE.timeZone).create()));
+  } catch (error) { created.forEach(t => ScriptApp.deleteTrigger(t)); throw error; }
+  existing.forEach(t => ScriptApp.deleteTrigger(t));
+  return {status:'Installed',days:ASRI_MONTHLY_PIPELINE.days,hour:ASRI_MONTHLY_PIPELINE.hour,timeZone:ASRI_MONTHLY_PIPELINE.timeZone,
+    triggerIds:created.map(t => t.getUniqueId())};
+}
+function removeTwiceMonthlyPublicationPipeline() {
+  const triggers = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_MONTHLY_PIPELINE.handler);
+  triggers.forEach(t => ScriptApp.deleteTrigger(t));
+  return {status:'Removed',count:triggers.length};
+}
+function publicationScheduleStatus() {
+  const triggers = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_MONTHLY_PIPELINE.handler);
+  return {account:Session.getEffectiveUser().getEmail(),triggers:triggers.length,triggerIds:triggers.map(t => t.getUniqueId()),
+    startDays:ASRI_MONTHLY_PIPELINE.days,startHour:ASRI_MONTHLY_PIPELINE.hour,timeZone:ASRI_MONTHLY_PIPELINE.timeZone,
+    stopped:pubTasksStopped_(),selected:pubSelectedTask_()};
+}
+function runScheduledFullPublicationPipeline() {
+  if (Session.getEffectiveUser().getEmail().toLowerCase() !== ASRI_NEWSLETTER.RECIPIENT) throw new Error('Scheduled pipeline must run as the Asri account');
+  try { return pubSelectPublicationTask_('Pipeline',true); }
+  catch (error) {
+    if (!error.publicationBusy && !/Another task selection is being saved/.test(error.message || '')) throw error;
+    if (!pubTasksStopped_() && !ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === ASRI_MONTHLY_PIPELINE.retryHandler))
+      ScriptApp.newTrigger(ASRI_MONTHLY_PIPELINE.retryHandler).timeBased().after(60000).create();
+    return {status:'Deferred',message:'Active writer; scheduled pipeline will retry shortly'};
+  }
+}
+function retryScheduledFullPublicationPipeline() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_MONTHLY_PIPELINE.retryHandler)
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  return runScheduledFullPublicationPipeline();
+}
+function pubPrepareScheduledCycle_() {
+  const lock = pubOperationLock_(1000,'Schedule');
+  try {
+    const phase = pubPipelineState_();
+    if (phase && phase[1] === 'Error') return {status:'Needs review',message:'Resolve the saved pipeline error before a scheduled refresh'};
+    if (!phase || phase[1] !== 'Published') return {status:'Resume'};
+    const rows = pubRows_('ScanStatus'), ids = new Set();
+    rows.forEach(row => { if (!row[0] || ids.has(row[0])) throw new Error('Missing or duplicate source ID in ScanStatus'); ids.add(row[0]); });
+    const headers = ASRI_PUB.HEADERS.ScanStatusHistory, book = pubStorageBook_('ScanStatusHistory');
+    const archive = book.getSheetByName('ScanStatusHistory') || book.insertSheet('ScanStatusHistory');
+    if (!archive.getLastRow()) archive.getRange(1,1,1,headers.length).setValues([headers]);
+    if (archive.getRange(1,1,1,headers.length).getValues()[0].join('|') !== headers.join('|')) throw new Error('Unexpected ScanStatusHistory headers');
+    if (rows.length) archive.getRange(archive.getLastRow()+1,1,rows.length,headers.length).setNumberFormat('@')
+      .setValues(rows.map(row => [pubScopeLabel_(),formatAsriTimestamp(),row[0],JSON.stringify(row)]));
+    SpreadsheetApp.flush();
+    pubWrite_('ScanStatus',rows.map(row => [row[0],row[1],row[2],row[3],'Pending','',0,0,'','Scheduled refresh for the 14th/28th report; prior checkpoint archived']));
+    pubState_('Pipeline phase','Collection','Scheduled source refresh; saved publications and delivery history retained');
+    return {status:'Restarted',sources:rows.length};
+  } finally { lock.releaseLock(); }
+}
+function pubSelectPublicationTask_(mode, scheduled = false) {
   if (!['Pipeline','Collection','Enrichment','Classification'].includes(mode)) throw new Error('Unknown publication task');
   const lock = pubTaskControlLock_();
   try {
     // Validate contracts before changing which operation may continue.
     pubSheet_('RunStatus'); pubSheet_('PublicationData');
     const previous = pubSelectedTask_();
+    if (scheduled) {
+      if (pubTasksStopped_()) return {status:'Stopped',message:'Operator stop remains in effect; scheduled pipeline skipped'};
+      if (previous && ['Queued','Running'].includes(previous.status)) return {status:'Already started',mode:previous.mode,message:'An operator task is active; scheduled pipeline skipped'};
+      if (previous && previous.status === 'Error') return {status:'Needs review',message:'Resolve the selected task error before a scheduled run'};
+      const cycle = pubPrepareScheduledCycle_();
+      if (cycle.status === 'Needs review') return cycle;
+    }
     if (previous && previous.mode === mode && ['Queued','Running'].includes(previous.status) && !pubTasksStopped_()) {
       pubScheduleSelectedContinuation_(previous.id,60000,true);
       return {status:'Already started',mode,message:'Check Selected task status and Phase in RunStatus.'};

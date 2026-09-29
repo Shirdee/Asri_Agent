@@ -842,6 +842,7 @@ test('final classification emails only in-scope relevant papers with merged memb
  publications.forEach(p=>p.enriched=true);h.c.pubWrite_('PublicationData',publications.map(h.c.pubToRow_));
  const result=h.c.classifyAndPublishPublications();assert.equal(result.newsletter.status,'Sent');assert.equal(h.mails.length,1);
  const mail=h.mails[0];assert.equal(mail.to,'asri-recipient-1@example.invalid');assert.match(mail.body,/Member One/);assert.ok(!mail.body.includes('Member Two'));
+ assert.equal(mail.bcc,'asri-recipient-2@example.invalid,asri-recipient-3@example.invalid');
  for(const value of [raw.title,'2026-09','Space Journal','https://doi.org/10.1234/abc'])assert.ok(mail.body.includes(value));
  assert.ok(!mail.body.includes('Generic control'));assert.ok(!mail.body.includes('10.1234/old'));assert.match(mail.htmlBody,/CYCLE COMPLETE/);
  assert.ok(!mail.body.includes('enrichment is currently disabled'));assert.match(mail.htmlBody,/2026\+ PUBLICATIONS/);assert.equal(h.sheets.get('Publications').rows[0].length,9);
@@ -877,9 +878,20 @@ test('quota exhaustion retains queue, then independent retry sends without chang
  h.c.pubWrite_('PublicationData',[h.c.pubToRow_(h.c.pubNormalize_({...raw,date:'2026'},source))]);
  const result=h.c.classifyAvailablePublications();assert.equal(result.newsletter.status,'Deferred');assert.equal(h.mails.length,0);
  assert.equal(h.logSheets.get('NewsletterDelivery').rows[1][2],'Pending');assert.ok(triggers().some(t=>t.getHandlerFunction()==='retryPendingPublicationNewsletter'));
- quota=1;assert.equal(h.c.retryPendingPublicationNewsletter().status,'Sent');assert.equal(h.mails.length,1);
+ quota=3;assert.equal(h.c.retryPendingPublicationNewsletter().status,'Sent');assert.equal(h.mails.length,1);
  assert.equal(h.sheets.get('RunStatus').rows.find(r=>r[0]==='Pipeline phase')[1],'Collection');
  assert.ok(!triggers().some(t=>t.getHandlerFunction()==='retryPendingPublicationNewsletter'));
+});
+test('three-recipient quota is required before a newsletter issue leaves the queue',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ h.c.pubWrite_('PublicationData',[h.c.pubToRow_(h.c.pubNormalize_({...raw,date:'2026'},source))]);
+ h.c.MailApp.getRemainingDailyQuota=()=>2;
+ assert.equal(h.c.classifyAvailablePublications().newsletter.status,'Deferred');assert.equal(h.mails.length,0);
+ assert.equal(h.logSheets.get('NewsletterDelivery').rows[1][2],'Pending');
+ h.c.MailApp.getRemainingDailyQuota=()=>3;
+ assert.equal(h.c.retryPendingPublicationNewsletter().status,'Sent');assert.equal(h.mails.length,1);
+ assert.equal(h.mails[0].to,'asri-recipient-1@example.invalid');
+ assert.equal(h.mails[0].bcc,'asri-recipient-2@example.invalid,asri-recipient-3@example.invalid');
 });
 test('mail exceptions and post-send persistence failures cannot automatically duplicate a batch',()=>{
  for(const mode of ['send','persist']){
@@ -911,7 +923,7 @@ test('large digests split into bounded issues and no-new classifications send no
  h.c.classifyAvailablePublications();assert.equal(h.mails.length,0);
  h.c.pubWrite_('PublicationData',Array.from({length:23},(_,i)=>h.c.pubToRow_(h.c.pubNormalize_({...raw,date:'2026',id:'W'+i,title:'Satellite study '+i,doi:'10.1234/'+i},source))));
  const first=h.c.classifyAvailablePublications();assert.equal(first.newsletter.articles,20);assert.equal(first.newsletter.pending,3);
- assert.match(h.mails[0].body,/3 more queued publications/);assert.equal(h.c.retryPendingPublicationNewsletter().articles,3);
+ assert.match(h.mails[0].body,/3 more queued articles/);assert.equal(h.c.retryPendingPublicationNewsletter().articles,3);
  assert.equal(h.mails.length,2);assert.ok(h.logSheets.get('NewsletterDelivery').rows.slice(1).every(r=>r[2]==='Sent'));
  for(const mail of h.mails)assert.ok(Buffer.byteLength(mail.htmlBody+mail.body)<=75000);
  h.c.retryPendingPublicationNewsletter();assert.equal(h.mails.length,2);
@@ -995,7 +1007,7 @@ test('shared newsletter articles merge once and group alphabetically by first ac
  assert.match(shared[6],/Prof. Zed Stone/);assert.match(shared[6],/Mr. Aaron Inactive/);
  assert.deepEqual(JSON.parse(shared[10]).authors,['Pini Gurfil','Jason J. Wang']);
  assert.match(html,/&quot;<a href="https:\/\/doi.org\/10.1234\/shared"[^>]*>Zebra satellite study<\/a>&quot;<\/h3>/);
- assert.match(html,/P\. Gurfil, J\. J\. Wang<br><em>Space Journal<\/em>/);
+ assert.match(html,/A\. Bell, P\. Gurfil, J\. J\. Wang<br><em>Space Journal<\/em>/);
  assert.deepEqual([...html.matchAll(/ARTICLE (\d+) OF 3/g)].map(match=>Number(match[1])),[1,2,3]);
  assert.match(body,/1\. "Alpha satellite study"/);assert.match(body,/2\. "Zebra satellite study"/);assert.match(body,/3\. "Another satellite study"/);
  assert.ok(!/Georgia|Times|font[^;]*:[^;]*\bserif\b/.test(html.replaceAll('sans-serif','sans')));
@@ -1014,6 +1026,16 @@ test('newsletter shortens all authors without truncating lists or expanding miss
  authors.forEach((name,i)=>assert.ok(mail.body.includes('P. Family'+i)));
  assert.ok(!/et al|…|\.\.\./.test(mail.body));assert.throws(()=>h.c.pubNewsletterShortAuthor_('et al.'),/full author name/);
 });
+test('newsletter displays its associated ASRI member first without changing the saved author order',()=>{
+ const h=harness({currentScope:true});
+ const detail={owner:'Dr. Ada Bell',authors:['Pini Gurfil','Ada Bell','Jason J. Wang'],authorsComplete:true};
+ assert.equal(h.c.pubNewsletterAuthors_(detail),'A. Bell, P. Gurfil, J. J. Wang');
+ assert.deepEqual(detail.authors,['Pini Gurfil','Ada Bell','Jason J. Wang']);
+ assert.equal(h.c.pubNewsletterAuthors_({owner:'Dr. Ada Bell',authors:['Pini Gurfil','A. Bell','Jason J. Wang'],authorsComplete:true}),
+  'A. Bell, P. Gurfil, J. J. Wang');
+ assert.equal(h.c.pubNewsletterAuthors_({owner:'Dr. Ada Bell',authors:['Pini Gurfil','Jason J. Wang'],authorsComplete:true}),
+  'A. Bell, P. Gurfil, J. J. Wang');
+});
 test('newsletter includes incomplete author metadata with explicit labels and never repeats updated sent items',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();const triggers=mockContinuations(h);
  const papers=[[],['Pini Gurfil','et al.'],['Pini Gurfil'],['Pini Gurfil','Ada Lovelace']].map((authors,i)=>
@@ -1021,8 +1043,8 @@ test('newsletter includes incomplete author metadata with explicit labels and ne
  papers[2].note='truncated authors';
  h.c.pubQueueNewsletter_(papers,papers.map(()=>({value:'Yes'})),{snapshot:true,enrichment:true});
  const sent=h.c.pubDeliverNewsletter_();assert.equal(sent.articles,4);assert.equal(sent.needsMetadata,3);assert.equal(sent.pending,0);
- assert.equal(h.mails.length,1);assert.match(h.mails[0].body,/Author names not supplied/);
- assert.match(h.mails[0].body,/P\. Gurfil \(full author list not supplied\)/);assert.ok(!h.mails[0].body.includes('et al.'));
+ assert.equal(h.mails.length,1);assert.match(h.mails[0].body,/M\. One \(full author list not supplied\)/);
+ assert.match(h.mails[0].body,/M\. One, P\. Gurfil \(full author list not supplied\)/);assert.ok(!h.mails[0].body.includes('et al.'));
  assert.ok(!triggers().some(t=>t.getHandlerFunction()==='retryPendingPublicationNewsletter'));
  papers.forEach(p=>{p.authors=['Pini Gurfil','Ada Lovelace'];p.note='';});
  h.c.pubQueueNewsletter_(papers,papers.map(()=>({value:'Yes'})),{snapshot:true,enrichment:true});
@@ -1035,7 +1057,7 @@ test('legacy newsletter entries need explicit article metadata and inactive memb
  const row=h.c.pubNewsletterRows_()[0];row[10]=JSON.stringify({year:'2026',snapshot:true,enrichment:false});h.c.pubWrite_('NewsletterDelivery',[row]);
  assert.equal(h.c.pubDeliverNewsletter_().status,'No new articles');assert.equal(h.mails.length,0);
  paper.authors=[];h.c.pubQueueNewsletter_([paper],[{value:'Yes'}],{snapshot:true,enrichment:false});
- assert.equal(h.c.pubDeliverNewsletter_().status,'Sent');assert.equal(h.mails.length,1);assert.match(h.mails[0].body,/Author names not supplied/);
+ assert.equal(h.c.pubDeliverNewsletter_().status,'Sent');assert.equal(h.mails.length,1);assert.match(h.mails[0].body,/M\. One \(full author list not supplied\)/);
  const second=h.c.pubNormalize_({...raw,id:'pending',title:'Satellite pending study',doi:'10.1234/pending',date:'2026'},source);
  h.memberRows[1][3]=0;h.memberRows[1][4]=0;
  h.c.pubQueueNewsletter_([paper,second],[{value:'Yes'},{value:'Yes'}],{snapshot:true,enrichment:true});
@@ -1102,6 +1124,44 @@ test('collection-only continues source pages and stops without entering enrichme
  h.c.startCollectionOnly();const result=h.c.runSelectedPublicationTask();
  assert.equal(result.status,'Completed');assert.equal(result.result.pages,1);assert.equal(h.c.pubPipelineState_()[1],'Enrichment');
  assert.equal(h.stageTriggers().length,0);assert.equal(h.mails.length,0);assert.equal(h.sheets.get('Classification').rows.length,1);
+});
+test('scheduled monthly refresh archives completed source checkpoints and queues a fresh full pipeline once',()=>{
+ const h=selectedStageFixture(), scan=h.sheets.get('ScanStatus').rows;
+ scan[1][4]='Complete';scan[1][5]='last-page';scan[1][6]=7;
+ h.c.pubState_('Pipeline phase','Published');
+ const archiveBefore=h.logSheets.get('ScanStatusHistory').rows.length;
+ const publicationRows=JSON.stringify(h.sheets.get('PublicationData').rows), deliveryRows=JSON.stringify(h.logSheets.get('NewsletterDelivery').rows);
+ assert.equal(h.c.runScheduledFullPublicationPipeline().status,'Queued');
+ assert.equal(h.c.pubPipelineState_()[1],'Collection');assert.equal(scan[1][4],'Pending');assert.equal(scan[1][5],'');
+ assert.equal(Number(scan[1][6]),0);assert.equal(h.logSheets.get('ScanStatusHistory').rows.length,archiveBefore+scan.length-1);
+ assert.equal(JSON.parse(h.logSheets.get('ScanStatusHistory').rows[archiveBefore][3])[4],'Complete');
+ assert.equal(JSON.stringify(h.sheets.get('PublicationData').rows),publicationRows);
+ assert.equal(JSON.stringify(h.logSheets.get('NewsletterDelivery').rows),deliveryRows);
+ assert.equal(h.c.runScheduledFullPublicationPipeline().status,'Already started');
+ assert.equal(h.logSheets.get('ScanStatusHistory').rows.length,archiveBefore+scan.length-1);assert.equal(h.stageTriggers().length,1);
+});
+test('monthly schedule retains operator stop and an active manual stage',()=>{
+ const h=selectedStageFixture();h.c.pubState_('Pipeline phase','Published');
+ h.properties.set('ASRI_TASKS_STOPPED','operator stop');
+ assert.equal(h.c.runScheduledFullPublicationPipeline().status,'Stopped');
+ h.properties.delete('ASRI_TASKS_STOPPED');h.c.startClassificationOnly();
+ assert.equal(h.c.runScheduledFullPublicationPipeline().status,'Already started');
+ assert.equal(h.selected().mode,'Classification');assert.equal(h.logSheets.get('ScanStatusHistory').rows.length,1);
+});
+test('monthly trigger installation targets both Israel dates and replaces only its own old triggers',()=>{
+ const h=harness({currentScope:true}), handler='runScheduledFullPublicationPipeline';let id=0;
+ const old={getHandlerFunction:()=>handler,getUniqueId:()=> 'old'}, unrelated={getHandlerFunction:()=> 'other',getUniqueId:()=> 'other'};
+ let triggers=[old,unrelated],calls=[];
+ h.c.ScriptApp={getProjectTriggers:()=>triggers,deleteTrigger:t=>{triggers=triggers.filter(x=>x!==t);},newTrigger:name=>({
+  timeBased(){return this;},onMonthDay(day){calls.push(['day',day]);return this;},atHour(hour){calls.push(['hour',hour]);return this;},
+  inTimezone(zone){calls.push(['zone',zone]);return this;},create(){const t={getHandlerFunction:()=>name,getUniqueId:()=> 'new-'+(++id)};triggers.push(t);return t;}
+ })};
+ const result=h.c.installTwiceMonthlyPublicationPipeline();
+ assert.equal(result.status,'Installed');assert.deepEqual(calls.filter(c=>c[0]==='day').map(c=>c[1]),[13,27]);
+ assert.deepEqual(calls.filter(c=>c[0]==='hour').map(c=>c[1]),[18,18]);
+ assert.deepEqual(calls.filter(c=>c[0]==='zone').map(c=>c[1]),['Asia/Jerusalem','Asia/Jerusalem']);
+ assert.equal(triggers.length,3);assert.ok(triggers.includes(unrelated));assert.ok(!triggers.includes(old));
+ assert.equal(h.c.removeTwiceMonthlyPublicationPipeline().count,2);assert.deepEqual(triggers,[unrelated]);
 });
 test('selected full pipeline continues collection then enrichment then final classification',()=>{
  const h=selectedStageFixture();h.sheets.get('ScanStatus').rows[1][4]='Pending';h.c.pubState_('Pipeline phase','Collection');

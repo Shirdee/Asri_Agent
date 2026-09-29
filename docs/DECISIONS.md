@@ -7,6 +7,14 @@ updated: 2026-09-29
 
 Records confirmed founder choices and implementation decisions for publication collection.
 
+## Twice-Monthly Service Delivery — 2026-09-29
+
+The founder requested full-pipeline reports for the 14th and 28th of each month, ready by 09:00 Israel time. Start each cycle at about 18:00 Israel time on the 13th and 27th to allow overnight collection, enrichment and classification. A completed cycle archives its ScanStatus checkpoint and reopens source scans while retaining PublicationData and newsletter delivery history. An active operator task, operator stop or unresolved error takes precedence and prevents an overlapping scheduled cycle. Free provider limits or failed sources can delay completion past 09:00; the schedule is a target, not a delivery guarantee. Send each eligible newsletter issue from Asri's account with Asri Gmail in To and Lee (`asri-recipient-2@example.invalid`) and Dor (`asri-recipient-3@example.invalid`) in Bcc. Asri owns execution, checks and debugging; clients receive the research dispatch. Each issue consumes three recipient quota units.
+
+## Newsletter Article Scope and Author Display — 2026-09-29
+
+The founder clarified that the newsletter includes newly found **2026-onward articles classified as space related**. Keep the existing Yes, year, article-type and verified-membership gates, including queued overflow delivery and duplicate suppression. Display the assigned ASRI member first in each newsletter author list, preserving other known names and the stored provider byline. When that member is absent from provider author metadata, show the verified associated member first and retain the incomplete-author label where applicable. This is an email presentation change, not a publication metadata correction.
+
 ## Approved List Scope — 2026-09-29
 
 The founder requested **fix all** for the 27 unique entries in the supplied approved list and explicitly clarified **include both approved entries** when asked about the July 2026 journal article and May 2026 C3IEL conference abstract. Include both in Publications with Yes. Keep the verified July publication date and the exact C3IEL `conference-abstract` type. The existing 2026+ publication scope has no upper month bound; the newsletter remains article-only and excludes the abstract. Repair date provenance and the three false-negative decisions with explicit manual evidence, and retain the earlier EGU abstracts as separate historical records. This decision does not authorize broad classifier relaxation, a processing run or mail delivery.

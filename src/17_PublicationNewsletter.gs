@@ -1,5 +1,5 @@
 const ASRI_NEWSLETTER = Object.freeze({
-  RECIPIENT:'asri-recipient-1@example.invalid', HANDLER:'retryPendingPublicationNewsletter',
+  RECIPIENT:'asri-recipient-1@example.invalid', CLIENTS:['asri-recipient-2@example.invalid','asri-recipient-3@example.invalid'], HANDLER:'retryPendingPublicationNewsletter',
   MAX_ARTICLES:20, MAX_BYTES:75000, QUOTA_DELAY_MS:86400000
 });
 
@@ -68,13 +68,26 @@ function pubNewsletterCompleteAuthors_(authors, note) {
 }
 function pubNewsletterAuthors_(detail) {
   const fullAuthors = pubNewsletterDetailAuthors_(detail);
-  const authors=fullAuthors.map(name => asriText_(name)
+  const authors=pubNewsletterDisplayAuthors_(detail,fullAuthors).map(name => asriText_(name)
     .replace(/\bet\s+al\b\.?|\.\.\.|…/gi,'').replace(/[,;]\s*$/,'').trim()).filter(Boolean);
   const names=authors.map(pubNewsletterShortAuthor_).join(', ');
   return (names || 'Author names not supplied') + (detail.authorsComplete === false || !pubNewsletterCompleteAuthors_(fullAuthors) ? ' (full author list not supplied)' : '');
 }
 function pubNewsletterDetailAuthors_(detail) {
   return detail.authorsOverflow ? pubAuthorsFromCell_(detail.authorsOverflow.key,'[ASRI AuthorsOverflow ' + JSON.stringify(detail.authorsOverflow) + ']\n') : Array.isArray(detail.authors) ? detail.authors : [];
+}
+function pubNewsletterDisplayAuthors_(detail, authors) {
+  const owner = asriText_(detail.owner);
+  if (!owner || owner === 'ASRI member not supplied') return authors;
+  const memberNames = pubCrossrefNames_(owner), member = memberNames[0], keys = new Set(memberNames.map(pubCrossrefNameKey_));
+  let index = authors.findIndex(name => keys.has(pubCrossrefNameKey_(name)));
+  if (index < 0) {
+    const short = pubNewsletterShortAuthor_(member), matches = authors.map((name,i) => {
+      try { return pubNewsletterShortAuthor_(name) === short ? i : -1; } catch (_) { return -1; }
+    }).filter(i => i >= 0);
+    if (matches.length === 1) index = matches[0];
+  }
+  return [index < 0 ? member : authors[index],...authors.filter((_,i) => i !== index)];
 }
 function pubNewsletterRowCompare_(a,b) {
   const left=JSON.parse(a[10]), right=JSON.parse(b[10]);
@@ -174,7 +187,7 @@ function pubDeliverNewsletter_() {
   } catch (error) {
     return pubNewsletterStatus_('Needs authorization',pubLogText_(error.message) + '; queued articles retained');
   }
-  if (quota < 1) {
+  if (quota < 1 + ASRI_NEWSLETTER.CLIENTS.length) {
     pubScheduleNewsletter_(ASRI_NEWSLETTER.QUOTA_DELAY_MS);
     return pubNewsletterStatus_('Deferred','Free mail quota exhausted; retry in 24 hours',{pending:pending.length});
   }
@@ -193,7 +206,7 @@ function pubDeliverNewsletter_() {
   pubWrite_('NewsletterDelivery',rows);
   SpreadsheetApp.flush();
   pubScheduleNewsletter_(60000); // Also detects an interrupted send on the next invocation.
-  pubProgress_('Newsletter','NewsletterDelivery',selected.length + ' new relevant publications; batch ' + batchId,true);
+  pubProgress_('Newsletter','NewsletterDelivery',selected.length + ' new relevant articles; batch ' + batchId,true);
   try { MailApp.sendEmail(message); }
   catch (error) { return pubNewsletterStatus_('Needs review','Send result uncertain: ' + pubLogText_(error.message),{batchId,articles:selected.length}); }
   selected.forEach(row => { row[2]='Sent'; row[4]=formatAsriTimestamp(); });
@@ -203,7 +216,7 @@ function pubDeliverNewsletter_() {
   pubClearNewsletterTriggers_();
   if (ready.length > selected.length) pubScheduleNewsletter_(60000);
   pubState_('Last newsletter',formatAsriTimestamp(),selected.length + ' articles; batch ' + batchId);
-  return pubNewsletterStatus_('Sent',selected.length + ' publications sent to ' + ASRI_NEWSLETTER.RECIPIENT
+  return pubNewsletterStatus_('Sent',selected.length + ' articles sent to ' + ASRI_NEWSLETTER.RECIPIENT + ' and ' + ASRI_NEWSLETTER.CLIENTS.length + ' clients'
     + (needsMetadata ? '; ' + needsMetadata + ' items have incomplete author metadata' : ''),{batchId,articles:selected.length,pending:remaining,needsMetadata});
 }
 function pubNewsletterEscape_(value) {
@@ -222,7 +235,7 @@ function pubNewsletterMessage_(rows, batchId, total) {
   const note = snapshot ? 'These findings come from a manual classification snapshot. Collection or enrichment may still be in progress.' : 'Collection attempts and classification are complete.';
   const enrichment = contexts.every(c => !c.enrichment) ? 'Metadata enrichment is currently disabled.' : 'Classification uses the metadata available at this update.';
   const coverage = incomplete ? incomplete + ' sources have incomplete coverage. This newsletter is not an exhaustive bibliography.' : 'All catalog source attempts report complete coverage.';
-  const intro = rows.length + ' new space-related ' + (rows.length === 1 ? 'publication' : 'publications');
+  const intro = rows.length + ' new space-related ' + (rows.length === 1 ? 'article' : 'articles');
   let previousOwner = '';
   const articles = rows.map((row,index) => {
     const detail=contexts[index], link=pubNewsletterLink_(row[9]), title=escape(row[5]);
@@ -250,7 +263,7 @@ function pubNewsletterMessage_(rows, batchId, total) {
     <tr><td class="summary" style="padding:24px 36px;background:#e8eee8;border-bottom:1px solid #dedbd2;">
     <p style="margin:0 0 9px;font:700 11px Arial,sans-serif;letter-spacing:2px;color:#17685e;">${stage}</p>
     <p style="margin:0 0 10px;font:700 22px/1.4 Arial,sans-serif;color:#182e3b;">${escape(intro)}</p>
-    <p style="margin:0;font:14px/1.6 Arial,sans-serif;color:#435a5e;">${escape(note)} ${total > rows.length ? escape((total-rows.length) + ' more queued publications will follow in another issue.') : ''}</p></td></tr>
+    <p style="margin:0;font:14px/1.6 Arial,sans-serif;color:#435a5e;">${escape(note)} ${total > rows.length ? escape((total-rows.length) + ' more queued articles will follow in another issue.') : ''}</p></td></tr>
     ${articles}
     <tr><td class="footer" style="padding:28px 36px;overflow-wrap:anywhere;">
     <a href="${escape(output)}" style="display:inline-block;padding:13px 18px;background:#182e3b;color:#ffffff;font:700 14px/1.5 Arial,sans-serif;text-decoration:none;">Open publication collection &rarr;</a>
@@ -263,6 +276,7 @@ function pubNewsletterMessage_(rows, batchId, total) {
     previousOwner=owner;
     return `${heading}${index + 1}. "${row[5]}"\n${pubNewsletterAuthors_(detail)}\n${row[8] || 'Journal / conference not supplied'}\nDate: ${row[7] || 'Not supplied'}\nLink: ${pubNewsletterLink_(row[9]) || 'Unavailable'}\n`;
   }),
-    total > rows.length ? (total-rows.length) + ' more queued publications will follow.' : '', 'Full collection: ' + output,'Issue: ' + batchId].filter(Boolean).join('\n');
-  return {to:ASRI_NEWSLETTER.RECIPIENT,name:'ASRI Research Dispatch',subject:'ASRI | ' + intro + ' | ' + now + (snapshot ? ' | Snapshot' : ''),body,htmlBody};
+    total > rows.length ? (total-rows.length) + ' more queued articles will follow.' : '', 'Full collection: ' + output,'Issue: ' + batchId].filter(Boolean).join('\n');
+  return {to:ASRI_NEWSLETTER.RECIPIENT,bcc:ASRI_NEWSLETTER.CLIENTS.join(','),name:'ASRI Research Dispatch',
+    subject:'ASRI | ' + intro + ' | ' + now + (snapshot ? ' | Snapshot' : ''),body,htmlBody};
 }

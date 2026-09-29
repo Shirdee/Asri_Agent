@@ -1,29 +1,35 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # ASRI Research Dispatch
 
 Defines the newsletter's article selection, delivery history, email design, and activation checks.
 
-## Live Delivery Evidence — 27 September 2026
+## Current Service — Installed 29 September 2026
+
+Runtime **0.8.9/library 30** and the bound menu are deployed. Asri owns two monthly triggers, starting the full pipeline on the 13th and 27th at 18:00–19:00 Israel time for the following morning's report. Each issue goes to Asri Gmail in To, with Lee and Dor in Bcc. The 2026+ Yes article gate, unsent backlog, member-first author display, delivery ledger and three-recipient quota check are active. The first scheduled cycle is due 13 October 2026; neither its completion by 09:00 nor client receipt has been verified. The earlier Asri-only receipt below is historical evidence for the prior recipient setup.
+
+## Historical Live Delivery Evidence — 27 September 2026
 
 Classification-only run `0f09696b-770a-48c0-9411-c515ba2f87a4` completed at 20:49 with a 394-record snapshot and 122 relevant records. The unchanged 11-column ledger contains 20 Sent and 102 Pending entries after its first batch. Asri's inbox independently contains message `1a0e3fc51bbf7a46`, subject “ASRI | 20 new space-related publications | 27/09/26 20:49 | Snapshot”, sent to Asri itself; its plain-text body carries batch `02fd1c89-7b93-4fc8-8ff4-c188dc8b008c`. Receipt therefore verifies live delivery of that batch beyond MailApp success. Fourteen articles remain explicitly labeled as having incomplete author metadata. Later batches retain automatic one-shot delivery with the existing quota and duplicate controls. This does not establish mobile/Outlook rendering or delivery of every pending item. Historical activation gaps below precede this verified receipt.
 
 ## Requested Behavior
 
-The founder requested a designed newsletter to Asri's own account, `asri-recipient-1@example.invalid`, after a full scrape, enrichment, and classification cycle. Manual classification snapshots send newsletters too. Automatic enrichment follows scraping and precedes final classification for publications dated **2026 or later**.
+The founder requested a designed newsletter after a full scrape, enrichment, and classification cycle. Manual classification snapshots send newsletters too. MailApp sends from Asri's account with `asri-recipient-1@example.invalid` in To, and Lee (`asri-recipient-2@example.invalid`) and Dor (`asri-recipient-3@example.invalid`) in Bcc. Asri is the operational inbox for checks and debugging; the other recipients are service clients. Automatic enrichment follows scraping and precedes final classification for publications dated **2026 or later**.
 
 The founder's latest correction requires **only articles classified as space related**. Both classification entrypoints select unsent publications dated 2026 or later with **Is space related = Yes** and canonical **Publication Type = article**. All associated ASRI members remain eligible, including inactive members. Shared provider-type normalization maps explicit article labels, including `journal-article`, `proceedings-article` and combined `Review; JournalArticle`, to `article`; review-only, conference-only, preprint and unknown types remain excluded. No article type is inferred from a title or venue. Retry delivery rechecks saved type metadata, so older non-article queues cannot bypass this rule; missing type metadata waits for the next classification refresh. Sent and uncertain-delivery history remain intact. This correction supersedes the earlier all-types newsletter policy. Collection and workbook result contracts remain unchanged.
 
 An active member has **Is ASRI worker = 1 OR Is Post-relevant = 1** in the source Members sheet. Each shared publication appears once, assigned to the alphabetically first active associated member when one exists; otherwise, the alphabetically first associated member. Academic prefixes are ignored for alphabetical order; catalog display names are preserved. Missing membership is labeled explicitly. Groups sort alphabetically and entries within each group sort by title.
 
-Each entry shows a numbered **"Article Title"** heading, followed by the author list and Journal / Conference on separate lines. The quoted title links to the publication URL. Every known author appears with given names reduced to initials, e.g. `P. Gurfil`; middle initials, surname particles and hyphens are retained. No `et al.` is inserted or displayed. A single-name author is preserved because no given/family boundary is known. Missing or known truncated author metadata is explicitly labeled **full author list not supplied**; it does not prevent inclusion. Known author names remain listed. Raw member and author cells remain unchanged. Publication date is shown below the citation at provider precision; missing venue, date or safe link is labeled. The newsletter also links to the full publication workbook. No Word document is produced.
+Each entry shows a numbered **"Article Title"** heading, followed by the author list and Journal / Conference on separate lines. The quoted title links to the publication URL. The assigned ASRI member appears first in the newsletter author display: an existing matching author is moved to the front, or the verified associated member is added when provider author metadata omits that name. Every other known author remains in provider order, with given names reduced to initials, e.g. `P. Gurfil`; middle initials, surname particles and hyphens are retained. This display order can differ from the publication's published byline. No `et al.` is inserted or displayed. A single-name author is preserved because no given/family boundary is known. Missing or known truncated author metadata is explicitly labeled **full author list not supplied**; it does not prevent inclusion. Known author names remain listed. Raw member and author cells remain unchanged. Publication date is shown below the citation at provider precision; missing venue, date or safe link is labeled. The newsletter also links to the full publication workbook. No Word document is produced.
 
 A bounded read-only check of the existing 129-row Publications results found **33 Yes decisions**, all candidates under the earlier all-items rule. The earlier 13-article / 6-active-member selection was superseded. These counts are selection evidence, not proof of a sent issue or new collection.
 
 The first email includes the eligible unsent backlog. Later updates include only newly relevant, unsent articles. Changes to sent metadata or member associations do not cause repeats. A snapshot can send an article before final classification, and the final run does not resend it. If no new eligible articles exist, no email is sent and RunStatus says `No new articles`.
+
+For the 14th and 28th reporting dates, the scheduled full pipeline starts at about 18:00 Israel time on the preceding day. A completed prior cycle reopens every source scan after archiving its checkpoint; saved publications, manual review evidence, and Sent/Sending delivery history remain. Active operator work and an explicit stop are not displaced. Google trigger timing, provider throttling, quota deferrals and source errors can delay the result beyond 09:00.
 
 ## Flow
 
@@ -32,7 +38,7 @@ flowchart TD
   Scraper[Asri scraper: collect publications from 2026 onward] --> Metadata[Metadata: automatic enrichment in bounded batches]
   Metadata --> Final[Classifier: final decisions after processing finishes]
   Operator[Asri operator: classify available data] --> Snapshot[Classifier: manual snapshot of saved metadata]
-  Final --> Select[Newsletter: select all new Yes publications; compare identity history]
+  Final --> Select[Newsletter: select all new 2026+ Yes articles; compare identity history]
   Snapshot --> Select
   Select -->|Unsent key or provider identity| Queue[ASRI Scraper Logs: NewsletterDelivery queue]
   Select -->|No new relevant articles| Quiet[RunStatus: No new articles; no email]
@@ -40,7 +46,7 @@ flowchart TD
   Guard -->|Quota available| Checkpoint[Persist Sending batch; flush before delivery]
   Guard -->|Quota exhausted| Later[One-shot newsletter retry after 24 hours]
   Later --> Guard
-  Checkpoint --> Mail[Google MailApp: send HTML and plain text to Asri itself]
+  Checkpoint --> Mail[Google MailApp: send HTML and plain text to Asri; Bcc Lee and Dor]
   Mail -->|Successful return and persisted receipt| Sent[NewsletterDelivery: Sent; suppress future duplicates]
   Mail -->|Exception or interrupted receipt| Review[RunStatus: Needs review; inspect inbox before retry]
 ```
@@ -71,9 +77,11 @@ For uncertain delivery, inspect Asri's inbox/Sent folder using the subject, issu
 
 ## Free Service and Permissions
 
-Use Google's existing Apps Script MailApp only, with no paid provider or billing setup. Google's documented consumer allowance is currently 100 email recipients per day and a 200 KB body per message. Quotas vary by account and can change; the runtime checks `getRemainingDailyQuota()` before each issue and defers by 24 hours at zero. Exceeding quotas raises an exception, rather than buying capacity. [Google quotas](https://developers.google.com/apps-script/guides/services/quotas), [MailApp API](https://developers.google.com/apps-script/reference/mail/mail-app).
+Use Google's existing Apps Script MailApp only, with no paid provider or billing setup. Google's documented consumer allowance is currently 100 email recipients per day and a 200 KB body per message. Quotas vary by account and can change; the runtime checks `getRemainingDailyQuota()` for all three recipients before each issue and defers by 24 hours when fewer than three remain. Exceeding quotas raises an exception, rather than buying capacity. [Google quotas](https://developers.google.com/apps-script/guides/services/quotas), [MailApp API](https://developers.google.com/apps-script/reference/mail/mail-app).
 
 Both runtime and bound-menu manifests add `script.send_mail` and `userinfo.email`. The former sends mail without inbox access; the latter verifies the effective execution user is exactly the Asri account. No Gmail read permission is added. Wrong execution accounts and absent authorization retain pending articles and display `Needs authorization`; no send occurs.
+
+### Historical Activation Checkpoint — 27 September 2026
 
 The earlier newsletter upload used immutable library version 8 and passed 100 tests. The final all-items newsletter, automatic 2026+ flow and concurrent full-name cell-limit correction pass **111 combined tests**. The coordinated runtime 0.6.0 upload completed at **16:39:35 Jerusalem on 27/09/26**; all 15 runtime/manifest files matched readback byte-for-byte. The bound menu upload completed at **16:40:07**; all four files matched readback and its manifest pins immutable runtime library **10**. See [STATUS.md](STATUS.md) for combined release evidence. The bound menu forwards `retryPendingPublicationNewsletter` so library-created retry triggers can invoke the shared mail worker from either project.
 

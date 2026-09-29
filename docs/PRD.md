@@ -1,11 +1,15 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Publication Requirements
 
 Defines the founder's publication collection, DOI deduplication, output, and space-relevance requirements.
+
+## Twice-Monthly Research Dispatch — Current Requirement
+
+Run the full collection, enrichment and classification pipeline for reports on the 14th and 28th of each month, targeting delivery by 09:00 Israel time. Start on the preceding evenings to allow processing time. A completed cycle may archive and reopen source checkpoints; retain stored publications, review evidence and newsletter delivery history. Respect an active operator task, explicit stop or unresolved error. Select newly found, unsent **2026-onward articles classified Yes** for space relevance, including eligible backlog. Send from Asri's account to `asri-recipient-1@example.invalid`, with `asri-recipient-2@example.invalid` and `asri-recipient-3@example.invalid` in Bcc. Asri is the owner for checks and debugging; the other recipients are clients. Display the associated ASRI member first in each newsletter author list without changing the stored author order. At free-service limits, defer and report the delay; the 09:00 target is not a guaranteed completion time. See [NEWSLETTER.md](NEWSLETTER.md) for the delivery contract and [STATUS.md](STATUS.md) for live verification.
 
 ## Stage Controls — Current Requirement
 

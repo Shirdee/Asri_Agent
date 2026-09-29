@@ -7,7 +7,7 @@ updated: 2026-09-29
 
 Defines the separate-workbook pipeline, persistence contracts, adapter boundaries, and classification evidence.
 
-The recovery and full-author storage branches below describe approved runtime 0.7.2/library 17; see [STATUS.md](STATUS.md) for live evidence.
+The flow below includes the current 0.8.9 monthly service. Later recovery and full-author storage sections preserve earlier release history; see [STATUS.md](STATUS.md) for live evidence.
 
 ```mermaid
 flowchart TD
@@ -44,7 +44,7 @@ flowchart TD
   Classify -->|Explicit Yes/No review overrides; otherwise title/abstract rules| Evidence[Classification: decision and evidence]
   Classify --> Output[Publications: nine requested columns; review text follows identity]
   Classify -->|Snapshot and final: unsent 2026+ Yes articles| Newsletter[ASRI Scraper Logs: NewsletterDelivery queue and identity history]
-  Newsletter -->|Asri account; free quota; persisted batch| Mail[MailApp: HTML and plain-text newsletter to Asri itself]
+  Newsletter -->|Asri account; three-recipient free quota; persisted batch| Mail[MailApp: HTML and plain-text newsletter to Asri, Lee and Dor]
   Mail -->|Receipt state and failures| Run
   Script -->|Progress and coverage| Run[RunStatus]
   Classify -->|Snapshot or Final; counts and timestamp| Run
@@ -52,6 +52,7 @@ flowchart TD
   Script -->|Saved pages, retries and source errors| Debug[ASRI Scraper Logs: Debug tab]
   Script -->|One-shot continuation until completion/error| Resume[Apps Script execution resumes]
   Resume --> Script
+  Calendar[Monthly reporting: 13th and 27th evening] -->|Start full cycle for the 14th and 28th| Script
 ```
 
 ## Selected Stage Controller
@@ -86,7 +87,7 @@ The legacy combined-job helpers remain callable for compatibility. Once a select
 
 ## Findings Newsletter
 
-`17_PublicationNewsletter.gs` queues newly relevant publications after either snapshot or final classification, under the existing script lock. NewsletterDelivery lives in ASRI Scraper Logs without changing its established schema. Selection reads verified Members flags without writing the source. Only unsent Yes publications dated 2026+ with canonical type `article` qualify, regardless of member active flag. Provider article labels use the shared type normalization; retries reject non-article or missing type metadata. Exact DOI/provider aliases merge shared publications and suppress repeat articles, including DOI promotion. The first alphabetically active associated member owns each citation when present; otherwise, the first alphabetically associated member. Groups sort by name, ignoring academic prefixes. Detail JSON retains owner, original authors and type; presentation shortens every known author and hyperlinks the quoted title. Missing or known truncated author metadata is labeled and does not block sending. Raw cells and the 11-column ledger schema are preserved. Snapshot/final provenance and actual enrichment context determine message labels. `retryPendingPublicationNewsletter` drains only saved mail and uses independent one-shot triggers, preserving collection state. Before sending, a flushed Sending checkpoint records the batch; success writes Sent, while uncertain results require inbox review instead of automatic resend. Free quota exhaustion defers by 24 hours. See [NEWSLETTER.md](NEWSLETTER.md) for design, all columns, limits, permissions and activation checks.
+`17_PublicationNewsletter.gs` queues newly relevant publications after either snapshot or final classification, under the existing script lock. NewsletterDelivery lives in ASRI Scraper Logs without changing its established schema. Selection reads verified Members flags without writing the source. Only unsent Yes publications dated 2026+ with canonical type `article` qualify, regardless of member active flag. Provider article labels use the shared type normalization; retries reject non-article or missing type metadata. Exact DOI/provider aliases merge shared publications and suppress repeat articles, including DOI promotion. The first alphabetically active associated member owns each citation when present; otherwise, the first alphabetically associated member. Groups sort by name, ignoring academic prefixes. Detail JSON retains owner, original authors and type; presentation puts the assigned member first, then shortens every known author and hyperlinks the quoted title. It moves a matching author or adds the verified member when provider authors omit that name, without changing stored byline order. Missing or known truncated author metadata is labeled and does not block sending. Raw cells and the 11-column ledger schema are preserved. Snapshot/final provenance and actual enrichment context determine message labels. `retryPendingPublicationNewsletter` drains only saved mail and uses independent one-shot triggers, preserving collection state. Before sending, a flushed Sending checkpoint records the batch; success writes Sent, while uncertain results require inbox review instead of automatic resend. Free quota exhaustion defers by 24 hours. See [NEWSLETTER.md](NEWSLETTER.md) for design, all columns, limits, permissions and activation checks.
 
 ## Runtime and Workbook Boundary
 

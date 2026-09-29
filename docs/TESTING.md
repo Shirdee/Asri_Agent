@@ -7,11 +7,15 @@ updated: 2026-09-29
 
 Defines publication-specific checks, legacy regressions, and the limits of live verification.
 
-## Latest Local Validation — 2026-09-29
+## Twice-Monthly Delivery Verification — 2026-09-29
+
+`npm run validate` passes **206 tests** on runtime 0.8.9. Focused checks cover both monthly dates and timezone, repeat-safe trigger installation, scheduled reopening and archiving of completed source checkpoints, operator-stop and active-stage precedence, three-recipient MailApp quota, Bcc routing, and member-first email author order without changing stored author arrays. Runtime HEAD and menu readback match all local upload files; menu pins immutable library 30. The Asri editor confirmed two enabled monthly triggers with the intended day/hour and immediate failure alerts. No scheduled cycle or email has run yet, so 09:00 completion and receipt at each destination remain open.
+
+## Previous 0.8.8 Local Validation — 2026-09-29
 
 Run `npm run validate` from the project root. The dependency-free Node VM suite passes **201/201 tests** for runtime **0.8.8/library 29**. New checks preserve distinct provider-associated DOIs unless a DOI-less version links them, and verify that empty collection pages advance the saved cursor without a second full PublicationData write. A deterministic 120-case randomized comparison against the prior committed deduplication code produced identical serialized outputs. One synthetic 4,000-record shared-provider benchmark measured roughly **92 ms before / 24 ms after**; it does not measure live Google Sheets latency or provider behavior. `git diff --check` passes. Runtime HEAD and immutable version 29 match all 21 local files; the bound menu's four files match readback and pin 29. RunStatus Version readback shows 0.8.8 with Phase NA and selected Pipeline Completed. No live processing was started to manufacture a performance result.
 
-The older test counts and deployment statements below are dated checkpoints. They do not supersede this local validation or the current live-release state in [STATUS.md](STATUS.md).
+The older test counts and deployment statements below are dated checkpoints. They do not supersede the 0.8.9 verification above or the current live-release state in [STATUS.md](STATUS.md).
 
 ## Current-Data Cleanup Verification — 2026-09-27
 

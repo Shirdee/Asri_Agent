@@ -7,13 +7,21 @@ updated: 2026-09-29
 
 Records verified implementation, live import progress, and unresolved coverage/classification limits.
 
-## Efficiency Refactor Release and Git State — 2026-09-29
+## Twice-Monthly Newsletter Service — Installed 2026-09-29
+
+Runtime **0.8.9/library 30** and the bound menu pinning 30 are uploaded under Asri's account. All **21 runtime** and **four menu** files match live readback byte-for-byte. `npm run validate` passes **206 tests**; `git diff --check` passes. The previous live runtime matched committed 0.8.8 before upload. The 2026+ Yes article gate, all-unsent queue, 20-article issues and duplicate history remain. Newsletter HTML and plain text now put the associated ASRI member first while leaving stored author order unchanged. MailApp uses Asri Gmail in To and Lee and Dor in Bcc, checking for three free recipient quota units per issue. The illustrative HTML preview was regenerated.
+
+The Asri Apps Script editor completed `installTwiceMonthlyPublicationPipeline` successfully. Live Triggers shows two enabled `runScheduledFullPublicationPipeline` monthly triggers owned by Asri: **13th and 27th, 18:00–19:00 Israel time**, targeting reports for the 14th and 28th by 09:00. Their edit dialogs confirm Month timer, each day, the evening hour and GMT+03:00 at installation; the source fixes `Asia/Jerusalem` for daylight-saving changes. Both failure notifications were set to **immediate** for Asri. One older `runPublicationPipeline` trigger remains disabled and was left untouched. The first scheduled cycle is due 13 October 2026. No pipeline, collection, classification or email send was started during installation. Actual on-time completion and client receipt remain unverified; free provider limits or errors can delay them. Git has no remote, and this release's local source/docs are uncommitted.
+
+**Next owner/action:** Asri operator checks the first 14 October report in Asri Gmail, Lee's and Dor's inboxes, and RunStatus, ScanStatus and NewsletterDelivery; record actual finish time, coverage gaps and delivery receipts. If the pipeline is still running or blocked at 09:00, report the delay rather than claiming the target was met. The founder supplies a Git remote only if the pending push remains desired.
+
+## Previous Efficiency Refactor Release and Git State — 2026-09-29
 
 The founder requested a DRY efficiency refactor, then explicitly requested commit and deployment. Runtime **0.8.8/library 29** now contains the changes in `src/13_PublicationRuntime.gs` and `src/23_PublicationDeduplication.gs`: provider identities are indexed by DOI, redundant DOI/journal calculations and a duplicate `getLastRow()` call are removed, and later empty collection pages avoid a full PublicationData rewrite. The first successful page still canonicalizes and writes saved history; pages with records still persist data before advancing the cursor. No collection, enrichment, classification, mail or trigger operation was started for this release.
 
 `npm run validate` passed **201/201** checks. A 120-case randomized comparison produced identical deduplication output before and after the refactor. In one synthetic 4,000-record shared-provider case, deduplication measured about **92 ms before / 24 ms after**; this is not a live Apps Script timing claim. Runtime HEAD and immutable version 29 match all **21 local files byte-for-byte**. The bound menu's four files match upload readback and pin library 29. RunStatus Version was read back as **0.8.8**; Phase is **NA** and the selected Pipeline task remains **Completed**. Live collection timing and behavior under this version are unverified. The prior **199-test** figure below describes the deployed 0.8.7 checkpoint.
 
-The approved-list fix was committed locally on `main` as **`59c4e46`**; the current release source and documentation are committed in the same local repository. It has **no configured remote**. No matching Asri repository was visible under the signed-in GitHub account, so the earlier requested push remains pending a destination URL or an explicit choice to create a private repository. **Next owner: founder supplies the Git destination; DEV can then finish the pending push.**
+The approved-list fix was committed locally on `main` as **`59c4e46`**; the 0.8.8 release source and documentation were committed in the same local repository. It has **no configured remote**. No matching Asri repository was visible under the signed-in GitHub account, so the earlier requested push remains pending a destination URL or an explicit choice to create a private repository. This was the next owner/action at the 0.8.8 checkpoint; the current service handoff appears above.
 
 ## Approved List Reconciliation — 2026-09-29
 
