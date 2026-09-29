@@ -56,6 +56,20 @@ test('deduplication removes normalized DOI collisions even when stored keys and 
  assert.equal(p.key,'doi:10.1234/abc');assert.equal(p.doi,'10.1234/abc');assert.equal(p.members.length,2);assert.equal(p.enriched,true);
  assert.ok(c.pubPublicationAliases_(p).includes('legacy-key'));assert.ok(c.pubPublicationAliases_(p).includes('another-legacy-key'));
 });
+test('verified Crossref journal date survives an older same-DOI discovery',()=>{
+ const {c}=harness();
+ const older=c.pubNormalize_({...raw,date:'2025-08-29',title:'Radio Emission from Broad Absorption Line Quasars'},source);
+ const journal=c.pubNormalize_({...raw,date:'2026-02-16',title:older.title,type:'journal-article'}, {...source,id:'crossref',platform:'Crossref'});
+ for(const records of [[older,journal],[journal,older]]) {
+  const [merged]=c.pubDeduplicate_(records).publications;
+  assert.equal(merged.date,'2026-02-16');
+  assert.equal(c.pubDeduplicate_([merged,older]).publications[0].date,'2026-02-16');
+  assert.equal(merged.memberIds.length,1);
+ }
+ assert.equal(c.pubCrossrefPublishedDate_({'published-online':{'date-parts':[[2026,2,16]]},'published-print':{'date-parts':[[2026,2,20]]}}),'2026-02-16');
+ assert.equal(c.pubVerifiedJournalDate_([{platform:'Crossref metadata',publicationType:'journal-article',publicationDate:'2026'},
+  {platform:'Publisher metadata',publicationType:'journal-article',publicationDate:'2026-05-29'}]),'2026-05-29');
+});
 test('same exact title prefers DOI regardless of order and preserves associations and provenance',()=>{
  const {c}=harness();const no=c.pubNormalize_({...raw,id:'scholar',doi:'',date:'2026-09-15'}, {...source,platform:'Google Scholar'});
  const doi=c.pubNormalize_({...raw,id:'journal',date:'2026',venue:'Space Journal'}, {...source,id:'s2',memberId:'m2',memberName:'Member Two'});
@@ -101,6 +115,26 @@ test('equal-ranked DOI titles use stable identity and repeated deduplication cha
   assert.equal(JSON.stringify(c.pubUpsert_(plan.publications,[])),JSON.stringify(plan.publications));
   assert.equal(c.pubDeduplicate_(plan.publications).removed,0);
  }
+});
+test('annual EGU abstracts retain their distinct year-specific DOIs despite identical titles',()=>{
+ const {c}=harness();const title='C3IEL, the Cluster for Cloud evolution ClImatE and Lightning Mission';
+ const old=c.pubNormalize_({...raw,title,doi:'10.5194/egusphere-egu24-13989',date:'2024-03-09',type:'conference-abstract'},source);
+ const current=c.pubNormalize_({...raw,title,doi:'10.5194/egusphere-egu26-11929',date:'2026-03-14',type:'conference-abstract'},source);
+ for(const records of [[old,current],[current,old]]) {
+  const result=c.pubDeduplicate_(records);
+  assert.equal(result.removed,0);
+  assert.equal(JSON.stringify(result.publications.map(p=>p.doi).sort()),JSON.stringify([old.doi,current.doi].sort()));
+ }
+});
+test('approved 2026 C3IEL abstract appears with accurate type while earlier EGU version stays deferred',()=>{
+ const h=harness({currentScope:true});h.c.initializePublications();
+ const title='C3IEL, the Cluster for Cloud evolution ClImatE and Lightning Mission to Study Convective Clouds at High Spatial and Temporal Resolutions';
+ const old=h.c.pubNormalize_({...raw,title,doi:'10.5194/egusphere-egu24-13989',date:'2024-03-09',type:'conference-abstract'},source);
+ const current=h.c.pubNormalize_({...raw,title,doi:'10.5194/egusphere-egu26-11929',date:'2026-03-14',type:'conference-abstract'},source);
+ h.c.pubWrite_('PublicationData',[old,current].map(h.c.pubToRow_));
+ const result=h.c.classifyAvailablePublications(),rows=h.sheets.get('Publications').rows;
+ assert.equal(result.publications,1);assert.equal(rows[1][6],current.doi);assert.equal(rows[1][7],'conference-abstract');assert.equal(rows[1][8],'Yes');
+ assert.equal(h.c.pubNewsletterRows_().length,0);
 });
 test('deduplication preview is read-only and snapshots publish canonical versions without rewriting storage',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
@@ -160,12 +194,19 @@ test('legacy article types normalize during reads, writes, merging and snapshot 
 });
 test('Crossref and Scholar enrichment retain canonical article type',()=>{
  const {c}=harness();const p=c.pubNormalize_(raw,source);
- c.pubHttp_=()=>JSON.stringify({message:{DOI:p.doi,type:'journal-article'}});
+ c.pubHttp_=()=>JSON.stringify({message:{DOI:p.doi,type:'journal-article','published-online':{'date-parts':[[2026,2,16]]}}});
  assert.equal(c.pubCrossref_(p).type,'article');
+ assert.equal(p.date,'2026-02-16');
+ assert.equal(c.pubVerifiedJournalDate_(p.provenance),'2026-02-16');
  p.type='Unknown';p.provenance.push({platform:'Google Scholar',id:'https://scholar.google.com/citations?citation_for_view=profile:paper'});
  c.pubSerpRequest_=()=>({search_parameters:{citation_id:'profile:paper',author_id:'profile'},citation:{title:p.title,journal:'Test Journal'}});
  assert.equal(c.pubSerpScholarMetadata_(p),true);
  assert.equal(p.type,'article');
+});
+test('Crossref posted-content metadata does not relabel a verified EGU conference abstract',()=>{
+ const {c}=harness();const p=c.pubNormalize_({...raw,doi:'10.5194/egusphere-egu26-11929',type:'conference-abstract',date:'2026-03-14'},source);
+ c.pubHttp_=()=>JSON.stringify({message:{DOI:p.doi,type:'posted-content',published:{'date-parts':[[2026,3,14]]}}});
+ c.pubCrossref_(p);assert.equal(p.type,'conference-abstract');assert.equal(p.date,'2026-03-14');
 });
 test('exact abstract recovery accepts collective author proof and preserves saved identity, author list and completion',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();
@@ -1548,6 +1589,11 @@ test('reviewed astronomy and orbital terminology establishes explicit subjects',
  assert.equal(c.pubSpaceDecision_({title:'A generic method',abstract:'XRISM provides relevant context. We develop a general optimization algorithm.'}).value,'No');
  assert.equal(c.pubSpaceDecision_({title:'A method',abstract:'This method could be applied to XRISM in future work.'}).value,'No');
  assert.equal(c.pubSpaceDecision_({title:'A model',abstract:'I analyze images of the Crab Nebula.'}).value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'A milli-tidal disruption event model for GRB 250702B: main-sequence star disrupted by an IMBH'}).value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'Momentum Transfer Coefficient Constraints for the 2024 PDC25 Hypothetical Asteroid Impact Scenario'}).value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'Improved He-like K α Line Diagnostics for Photoionized Plasmas',abstract:'We modeled line ratios for astrophysically important ions in a photoionized plasma.'}).value,'Yes');
+ assert.equal(c.pubSpaceDecision_({title:'Improved He-like K α Line Diagnostics for Photoionized Plasmas',abstract:''}).value,'No');
+ assert.equal(c.pubSpaceDecision_({title:'C3IEL, the Cluster for Cloud evolution ClImatE and Lightning Mission to Study Convective Clouds at High Spatial and Temporal Resolutions'}).value,'Yes');
 });
 test('only explicit manual classifications override rules, including conservative guidance cases',()=>{
  const {c}=harness();

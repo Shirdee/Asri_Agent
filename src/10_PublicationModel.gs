@@ -1,6 +1,6 @@
 // Publication runtime uses a separate output workbook. The catalog is read-only.
 const ASRI_PUB = Object.freeze({
-  VERSION: '0.8.6',
+  VERSION: '0.8.7',
   MIN_PUBLICATION_YEAR: '2026',
   ENRICHMENT_ENABLED: true,
   SOURCE_ID: 'REPLACE_WITH_ASRI_SOURCE_ID',
@@ -53,10 +53,21 @@ function pubNormalize_(raw, source) {
     venue: pubPlain_(raw.venue), doi, type: pubType_(raw.type) || 'Unknown', abstract: pubPlain_(raw.abstract),
     provenance: [{sourceId: source.id, platform: source.platform, id, url: source.url,
       ...(raw.type ? {publicationType:asriText_(raw.type)} : {}),...(raw.venueType ? {venueType:asriText_(raw.venueType)} : {}),
+      ...(source.platform === 'Crossref' && raw.type === 'journal-article' && date ? {publicationDate:date} : {}),
       ...(/^\d{4}\.\d{4,5}$/.test(raw.arxivId || '') ? {arxivId:raw.arxivId} : {})}], enriched: false,
     note: raw.authorsTruncated ? 'Provider reports truncated authors; enrichment needed' : !authors.length ? 'Author list unavailable from provider' : ''};
 }
 function pubUnique_(values) { return [...new Set(values.filter(Boolean))]; }
+function pubCrossrefPublishedDate_(work) {
+  const date = work['published-online'] || work['published-print'] || work.published || work.issued;
+  const parts = date && date['date-parts'] && date['date-parts'][0];
+  return parts ? parts.map((value,index) => index ? String(value).padStart(2,'0') : String(value)).join('-') : '';
+}
+function pubVerifiedJournalDate_(provenance) {
+  return (provenance || []).filter(origin => ['Crossref','Crossref metadata','Publisher metadata'].includes(origin.platform))
+    .filter(origin => origin.publicationType === 'journal-article' && /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(origin.publicationDate || ''))
+    .map(origin => origin.publicationDate).sort((a,b) => b.length-a.length)[0] || '';
+}
 function pubMerge_(old, incoming) {
   const merged = Object.assign({}, old);
   merged.memberIds = pubUnique_(old.memberIds.concat(incoming.memberIds));
@@ -65,7 +76,9 @@ function pubMerge_(old, incoming) {
   incoming.provenance.forEach(p => { if (!merged.provenance.some(x => x.sourceId === p.sourceId && x.id === p.id)) merged.provenance.push(p); });
   ['title', 'link', 'date', 'venue', 'type'].forEach(k => { if (!merged[k] || merged[k] === 'Unknown') merged[k] = incoming[k]; });
   merged.type = pubType_(merged.type);
-  if (incoming.date.length > merged.date.length) merged.date = incoming.date;
+  const journalDate = pubVerifiedJournalDate_(merged.provenance);
+  if (journalDate) merged.date = journalDate;
+  else if (incoming.date.length > merged.date.length) merged.date = incoming.date;
   if (incoming.abstract.length > merged.abstract.length) merged.abstract = incoming.abstract;
   const oldTruncated = /truncated authors/i.test(old.note), incomingTruncated = /truncated authors/i.test(incoming.note);
   if (!incomingTruncated && (oldTruncated || incoming.authors.length > merged.authors.length) && incoming.authors.length) merged.authors = incoming.authors;

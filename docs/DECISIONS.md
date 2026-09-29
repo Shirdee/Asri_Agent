@@ -1,11 +1,19 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Agent Decisions
 
 Records confirmed founder choices and implementation decisions for publication collection.
+
+## Approved List Scope — 2026-09-29
+
+The founder requested **fix all** for the 27 unique entries in the supplied approved list and explicitly clarified **include both approved entries** when asked about the July 2026 journal article and May 2026 C3IEL conference abstract. Include both in Publications with Yes. Keep the verified July publication date and the exact C3IEL `conference-abstract` type. The existing 2026+ publication scope has no upper month bound; the newsletter remains article-only and excludes the abstract. Repair date provenance and the three false-negative decisions with explicit manual evidence, and retain the earlier EGU abstracts as separate historical records. This decision does not authorize broad classifier relaxation, a processing run or mail delivery.
+
+## Full Pipeline Resumption Authorized — 2026-09-27
+
+The founder's **Run full pipeline** instruction releases the prior collection hold and selects the full saved workflow. Resume collection, enrichment and classification using existing cursors, canonical records, manual reviews and delivery history. The existing newsletter policy remains applicable; no paid access, quota purchase, data reset or extra schedule is authorized. The native workbook command accepted Pipeline as Queued at 23:11 Jerusalem; live readback verifies active collection at 23:13. The founder then requested that agent tracking stop once startup is verified and will reactivate the agent when needed. This stops tracking, not the automatic pipeline; no follow-up monitor is authorized. Earlier collection-hold statements below are historical.
 
 ## Current-Data Cleanup Authorized and Applied — 2026-09-27
 

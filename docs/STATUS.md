@@ -1,11 +1,25 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Agent Status
 
 Records verified implementation, live import progress, and unresolved coverage/classification limits.
+
+## Approved List Reconciliation — 2026-09-29
+
+The founder requested that all entries in `ASRI space-related 2026 Jan-May journal articles.docx` appear in the scraper's approved results and explicitly included the July 2026 journal article and May 2026 C3IEL conference abstract. The live Publications sheet now has a **Yes** entry for all **27 unique titles**: **26 articles** and one accurately typed **conference-abstract**. The July article remains dated `2026-07`; the C3IEL abstract remains `conference-abstract`, so the existing article-only newsletter gate excludes it. No mail was sent.
+
+Five stored records with old preprint dates now carry verified 2026 journal dates and date provenance. Three visible false negatives changed from No to Yes with matching Classification manual evidence. The 2026 C3IEL EGU abstract was added as a distinct record from the 2024 and 2025 abstracts with the same title. The six records newly eligible for the active 2026+ view were appended to both Publications and Classification. Live readback confirms **342 visible results, 149 Yes, 8,359 stored records and 8,017 deferred records**, with unique visible DOIs. Original result and classification rows are unchanged except for the three intended decisions and evidence; the five older stored records are unchanged except for date and provenance.
+
+Runtime **0.8.7/library 28** is deployed. All 21 runtime files match local source, uploaded HEAD and immutable version 28 byte-for-byte; the four menu files match readback and pin 28. `npm run validate` passed **199 tests**. RunStatus records the reconciliation separately; its latest full-classification timestamp remains the historical 27 September run. Phase is NA, the selected Pipeline task is Completed, and no collection, enrichment, classification worker or mail was started for this reconciliation. Older counts and release states below are dated history.
+
+## Full Pipeline Resumption — 2026-09-27, 23:11 Jerusalem
+
+The founder explicitly requested **Run full pipeline**, releasing the earlier collection hold for this run. The Asri-owned workbook's **Run whole pipeline** command accepted the request: native dialog and RunStatus reported **Selected task Pipeline / Queued**. At **23:13 Jerusalem**, live readback confirms **Pipeline / Running**, active **Phase Collection**, and **ScanStatus!227** for the existing Yoav Schechner OpenAlex source, starting from its saved first-page cursor. Storage remains 8,294 at startup. The workflow continues collection, enrichment and classification under deployed 0.8.6/library 25, including the previously authorized newsletter policy. Free-only provider limits remain in force. Completion is unverified. Earlier collection-hold statements below are historical and superseded by this explicit selection.
+
+The founder requested that agent tracking stop once execution starts and will reactivate the agent when needed. Startup is verified; **tracking is stopped while the pipeline continues automatically**. No monitor, follow-up automation or stop command was created. Ignored `.personal/pipeline-resume-20260927/` retains the queued and running status evidence.
 
 ## Current-Data Duplicate Cleanup — Complete, 2026-09-27
 

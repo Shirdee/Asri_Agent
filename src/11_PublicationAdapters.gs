@@ -175,12 +175,18 @@ function pubCrossref_(p) {
   if (authors.length >= p.authors.length && authors.length) p.authors = authors;
   if (w.abstract && pubPlain_(w.abstract).length > p.abstract.length) p.abstract = pubPlain_(w.abstract);
   if (w['container-title'] && w['container-title'][0]) p.venue = w['container-title'][0];
-  if (w.type) p.type = pubType_(w.type);
-  if (w.type && !p.provenance.some(s => s.platform === 'Crossref metadata' && s.id === p.doi && s.publicationType === w.type)) {
-    p.provenance.push({platform:'Crossref metadata',id:p.doi,publicationType:w.type,venueType:w.type === 'journal-article' ? 'journal' : ''});
+  // Crossref labels EGU meeting abstracts posted-content; keep the verified conference type.
+  if (w.type && !(p.type === 'conference-abstract' && w.type === 'posted-content' && /^10\.5194\/egusphere-egu\d{2}-/.test(p.doi))) p.type = pubType_(w.type);
+  const publishedDate = pubCrossrefPublishedDate_(w);
+  if (w.type) {
+    let origin = p.provenance.find(s => s.platform === 'Crossref metadata' && s.id === p.doi && s.publicationType === w.type);
+    if (!origin) {
+      origin = {platform:'Crossref metadata',id:p.doi,publicationType:w.type,venueType:w.type === 'journal-article' ? 'journal' : ''};
+      p.provenance.push(origin);
+    }
+    if (w.type === 'journal-article' && publishedDate) origin.publicationDate = publishedDate;
   }
-  const date = w['published-online'] || w['published-print'] || w.published;
-  if (date && date['date-parts'] && date['date-parts'][0]) p.date = date['date-parts'][0].map((v,i) => i ? String(v).padStart(2,'0') : String(v)).join('-');
+  if (publishedDate) p.date = publishedDate;
   if (authors.length && !/\.\.\.|…/.test(authors.join(' '))) p.note = p.note.replace('Provider reports truncated authors; enrichment needed','').replace(/^;\s*/, '');
   p.enriched = true;
   return p;

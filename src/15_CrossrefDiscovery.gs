@@ -34,10 +34,8 @@ function pubCrossrefPage_(source, cursor) {
       && (a.affiliation || []).some(affiliation => /\btechnion\b/i.test(affiliation.name || '')));
     const doi = pubDoi_(w.DOI), title = (w.title || [])[0];
     if (!matched || !doi || !title || !pubMemberPublicationAllowed_(source.memberId,{doi,id:doi})) continue;
-    const date = w['published-online'] || w['published-print'] || w.published || w.issued;
-    const parts = date && date['date-parts'] && date['date-parts'][0];
     items.push({id:doi,doi,title,link:'https://doi.org/' + doi,
-      date:parts ? parts.map((value,i) => i ? String(value).padStart(2,'0') : String(value)).join('-') : '',
+      date:pubCrossrefPublishedDate_(w),
       authors:(w.author || []).map(a => [a.given,a.family].filter(Boolean).join(' ') || a.name).filter(Boolean),
       venue:(w['container-title'] || [])[0],type:w.type,abstract:w.abstract});
   }

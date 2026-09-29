@@ -1,11 +1,23 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-09-29
 ---
 
 # Asri Agent Handoff
 
 Gives future agents the current publication requirements, resources, and safe resumption path.
+
+## Latest Approved List State — 2026-09-29
+
+Runtime **0.8.7/library 28** is deployed and byte-verified; the bound menu pins 28. All **199 local tests pass**. The live Asri Publications workbook has **342 visible results, 149 Yes decisions, 8,359 stored and 8,017 deferred**. All 27 unique titles in the founder's approved DOCX appear with Yes: 26 articles and one accurately typed C3IEL `conference-abstract`. The July 2026 journal article is included. Five stored journal dates were corrected with provenance, three false negatives gained matching manual Classification evidence, and the C3IEL EGU26 record was added without merging its 2024/2025 counterparts. Visible DOIs are unique. See the newest [STATUS.md](STATUS.md) and [DECISIONS.md](DECISIONS.md) sections for scope and verification.
+
+RunStatus Phase is NA and the selected Pipeline task is Completed. Its 27 September full-classification totals are historical; a separate 29 September reconciliation row records current counts. No collection, enrichment, classification worker or mail was started by this fix. Continue to keep C3IEL out of the article-only newsletter unless the founder changes that policy. Older live version and active-task statements below are dated checkpoints superseded by this section.
+
+## Latest Operator Selection — Pipeline, 2026-09-27, 23:11 Jerusalem
+
+The founder requested **Run full pipeline**, explicitly releasing the previous collection hold for this run. The native command accepted Pipeline as Queued; **23:13 Jerusalem live readback confirms Pipeline / Running, Phase Collection, ScanStatus!227** for Yoav Schechner's OpenAlex source. The pipeline automatically continues from saved collection cursors through enrichment and classification, retaining manual review notes, canonical identities and newsletter delivery history. Deployed runtime remains 0.8.6/library 25. Free-only access and quota deferral remain mandatory. Startup is verified; completion is unverified. Earlier collection-hold statements below are superseded by this selection, not permission to reset data or duplicate-start workers.
+
+**Agent tracking is stopped at the founder's request after startup verification.** The pipeline remains running automatically. Wait for the founder to reactivate the agent; do not create a monitor or follow-up automation, and do not stop the pipeline based on this tracking pause.
 
 ## Current Cleanup State — Complete, 2026-09-27
 

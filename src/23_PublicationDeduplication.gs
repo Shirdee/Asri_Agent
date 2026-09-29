@@ -30,6 +30,11 @@ function pubPreferredPublication_(a,b) {
   // Equal evidence keeps a stable identity, independent of discovery order.
   return a.key.localeCompare(b.key,'en') <= 0 ? a : b;
 }
+function pubDistinctAnnualEguAbstracts_(a,b) {
+  const first=pubDoi_(a.doi).match(/^10\.5194\/egusphere-egu(\d{2})-\d+$/);
+  const second=pubDoi_(b.doi).match(/^10\.5194\/egusphere-egu(\d{2})-\d+$/);
+  return !!(first && second && first[1] !== second[1]);
+}
 function pubDedupMerge_(winner,other) {
   const merged = pubMerge_(winner,other), sameDoi = !!pubDoi_(winner.doi) && pubDoi_(winner.doi) === pubDoi_(other.doi);
   if (!sameDoi) {
@@ -64,7 +69,9 @@ function pubDeduplicate_(publications) {
     const title = pubTitleIdentity_(p.title);
     if (title) {const group=titles.get(title) || [];group.push(i);titles.set(title,group);}
   });
-  titles.forEach(group => {if (group.some(i => records[i].doi)) group.slice(1).forEach(i => join(group[0],i));});
+  titles.forEach(group => {if (group.some(i => records[i].doi)) group.slice(1).forEach(i => {
+    if (!pubDistinctAnnualEguAbstracts_(records[group[0]],records[i])) join(group[0],i);
+  });});
   const groups = new Map();records.forEach((_,i) => {const id=root(i),group=groups.get(id) || [];group.push(i);groups.set(id,group);});
   const result=[], replacements=[];
   groups.forEach(indices => {
