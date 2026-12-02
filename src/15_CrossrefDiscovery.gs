@@ -66,7 +66,8 @@ function pubReconcileCrossrefSources_() {
       const row = byId.get(s.id);
       if (row && (row[1] !== s.memberId || row[2] !== s.platform || row[3] !== s.url)) throw new Error('Catalog changed; run initializePublications to reconcile');
       if (!row) {
-        if (s.platform !== 'Crossref') throw new Error('Catalog changed; run initializePublications to reconcile');
+        // Generated identity sources may be appended; catalog profile rows still require initialization.
+        if (!['Crossref','ORCID'].includes(s.platform)) throw new Error('Catalog changed; run initializePublications to reconcile');
         added.push([s.id,s.memberId,s.platform,s.url,'Pending','',0,0,'','']);
       }
     });
@@ -74,7 +75,8 @@ function pubReconcileCrossrefSources_() {
       pubWrite_('ScanStatus',states.concat(added));
       pubState_('Version',ASRI_PUB.VERSION,'Crossref discovery for every member; source workbook remains read-only');
       pubState_('Crossref sources',sources.filter(s => s.platform === 'Crossref').length,'Exact verified ORCID or member-name and matching-author Technion affiliation checks; partial coverage');
-      pubState_('Pipeline phase','Collection',added.length + ' Crossref sources added; existing publication data and scan progress retained');
+      pubState_('ORCID sources',sources.filter(s => s.platform === 'ORCID').length,'Verified member ORCID public works lists; researcher-maintained coverage');
+      pubState_('Pipeline phase','Collection',added.length + ' generated Crossref/ORCID sources added; existing publication data and scan progress retained');
       pubState_('Collection coverage','Partial','Crossref candidate searches pending; source affiliation/name metadata can limit coverage');
       pubDebug_('INFO','CrossrefSourcesAdded',null,{added:added.length,sources:states.length+added.length});
     }

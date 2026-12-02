@@ -1,11 +1,27 @@
 ---
 created: 2026-09-27
-updated: 2026-09-29
+updated: 2026-10-05
 ---
 
 # Asri Agent Testing
 
 Defines publication-specific checks, legacy regressions, and the limits of live verification.
+
+## Timeout and Lock Recovery Verification — 5 October 2026
+
+`npm run validate` passed **215 checks** in the local workspace, which also contains undeployed 0.9.0 source-adapter work. Separately, **179 publication tests** passed against an isolated copy of the live runtime plus the scoped recovery fix. These counts describe different suites; they do not claim that all local source was deployed. `git diff --check` also passed.
+
+The five added tests in [publications.test.js](../tests/publications.test.js) cover:
+
+| Regression test | Verified behavior |
+|---|---|
+| `hard execution termination retains recovery and resumes the same selected task` | A VM execution deadline interrupts an infinite loop; recovery survives, cleanup queues the task, and the same selection later completes. |
+| `failed recovery trigger creation retains the previous continuation and does not start work` | Failure to create the replacement leaves the existing trigger intact and prevents work from starting. |
+| `normal provider cooldown replaces emergency recovery with the requested delay` | The seven-minute fallback is replaced with the provider's requested delay, retaining one selected continuation. |
+| `idle recovery does not resume stopped or failed selected tasks` | Stopped, Error and Completed selections remain inactive. |
+| `task-control lock contention preserves a retry even when status cannot be updated` | A busy user lock does not turn the task into Error or remove its retry. |
+
+Runtime HEAD file readback and the bound-menu library **32** pin were verified. Live startup reached Collection and saved a source page at 09:05 Israel time with a recovery trigger present. See [STATUS.md](STATUS.md#timeout-recovery-fix--5-october-2026) for timestamps, the intermediate library 31 failure and deployment scope. Real hard-timeout recovery, full-cycle completion and email receipt remain unverified. No new run is required merely to validate these documentation changes.
 
 ## Twice-Monthly Delivery Verification — 2026-09-29
 

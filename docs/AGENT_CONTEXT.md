@@ -1,13 +1,23 @@
 ---
 created: 2026-09-27
-updated: 2026-09-29
+updated: 2026-10-05
 ---
 
 # Asri Agent Handoff
 
 Gives future agents the current publication requirements, resources, and safe resumption path.
 
-## Current Twice-Monthly Service — 2026-09-29
+## Timeout Recovery — 5 October 2026
+
+Live runtime is 0.8.9 plus the scoped timeout fix, immutable library **32**, with the workbook menu pinned to 32. Selected workers schedule recovery before work so a hard six-minute termination cannot strand the pipeline without a continuation. Cleanup restores abandoned Running tasks without resetting checkpoints. The 4 October run was resumed through the internal browser on 5 October; the 09:04:09 automatic worker saved source progress by 09:05 with its recovery trigger present; see [STATUS.md](STATUS.md) for startup evidence. Local 0.9.0 CRIS/ORCID adapters remain undeployed. Validation passes 215 local checks and 179 publication checks against the isolated deployed runtime. No Git commit or push was made.
+
+## Current Monthly Service — 4 October 2026
+
+The live Asri-owned full-pipeline schedule now has **one enabled trigger on the 1st, midnight–01:00 Israel time**, targeting emails by **08:00 Asia/Jerusalem on the 2nd**. The old 13th/27th service is superseded. Saved trigger readback verifies the date, hour and immediate failure notifications; the disabled legacy pipeline trigger remains. Next cycle is **1 November 2026**. No processing or mail was started by this change; on-time receipt remains unverified.
+
+The schedule change originally used 0.8.9/library 30; the timeout fix above now supersedes that library pin. `installTwiceMonthlyPublicationPipeline` and the configured dates in `publicationScheduleStatus` retain the historical schedule; do not run that installer or use those dates as live schedule evidence. See the newest [STATUS.md](STATUS.md) and [NEWSLETTER.md](NEWSLETTER.md) sections.
+
+## Historical Twice-Monthly Service — 2026-09-29
 
 Runtime **0.8.9/library 30** is uploaded and byte-verified with the bound menu pinned to 30. The Asri-owned standalone script has two enabled monthly full-pipeline triggers on the **13th and 27th at 18:00–19:00 Asia/Jerusalem**, targeting reports for the 14th and 28th by 09:00. The scheduled handler archives completed source checkpoints before refreshing all source scans; active operator work, stop flags and unresolved errors are respected. The newsletter sends eligible new 2026+ Yes articles from Asri to Asri Gmail, with Lee and Dor in Bcc, and puts the associated ASRI member first in the email author display. Three recipient quota units are required per issue. Both trigger failure alerts are immediate to Asri. `npm run validate` passes **206 tests**. No live cycle or email was started during installation; timing and client receipt await the first cycle. The prior release section below is historical. See the newest [STATUS.md](STATUS.md) and [NEWSLETTER.md](NEWSLETTER.md) sections.
 

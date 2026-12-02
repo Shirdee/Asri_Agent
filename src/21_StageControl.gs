@@ -10,21 +10,27 @@ function pubSelectedTask_() {
 function pubTaskControlLock_() {
   // Keep operator requests independent of the long-lived data writer lock.
   const lock = LockService.getUserLock();
-  if (!lock.tryLock(1000)) throw new Error('Another task selection is being saved; retry shortly');
+  if (!lock.tryLock(1000)) {
+    const error = new Error('Another task selection is being saved; retry shortly');
+    error.publicationBusy = true;
+    throw error;
+  }
   return lock;
 }
 function pubClearSelectedContinuations_() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_SELECTED_HANDLER)
     .forEach(t => ScriptApp.deleteTrigger(t));
 }
-function pubScheduleSelectedContinuation_(id, delayMs = 60000, explicitSelection = false) {
+function pubScheduleSelectedContinuation_(id, delayMs = 60000, explicitSelection = false, replace = false) {
   const selected = pubSelectedTask_();
   const stopped = () => pubTasksStopped_() || !explicitSelection && pubStopRequested_();
   if (!selected || selected.id !== id || !['Queued','Running'].includes(selected.status) || stopped()) return;
-  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === ASRI_SELECTED_HANDLER)) {
+  const existing = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === ASRI_SELECTED_HANDLER);
+  if (replace || !existing.length) {
     const trigger = ScriptApp.newTrigger(ASRI_SELECTED_HANDLER).timeBased().after(Math.max(60000,delayMs)).create();
     const current = pubSelectedTask_();
     if (stopped() || !current || current.id !== id) ScriptApp.deleteTrigger(trigger);
+    else existing.forEach(t => ScriptApp.deleteTrigger(t));
   }
 }
 function pubUpdateSelectedTask_(id, status, detail) {
@@ -136,9 +142,11 @@ function pubSelectPublicationTask_(mode, scheduled = false) {
 function runSelectedPublicationTask() {
   const selected = pubSelectedTask_();
   if (!selected || !['Queued','Running'].includes(selected.status) || pubTasksStopped_()) return {status:'Inactive'};
+  // Arm recovery before logging, reads or provider calls can exhaust the execution limit.
+  // Create before deleting the old trigger so a failed replacement retains recovery.
+  pubScheduleSelectedContinuation_(selected.id,7 * 60000,false,true);
   return pubLoggedRun_(ASRI_SELECTED_HANDLER,selected.mode,() => {
     if (pubSelectedTask_().id !== selected.id) return {status:'Superseded'};
-    pubClearSelectedContinuations_();
     try {
       const lock = pubOperationLock_(1000,'Control');
       try {
@@ -161,15 +169,18 @@ function runSelectedPublicationTask() {
       }
       pubCheckTaskStop_();
       if (!pubUpdateSelectedTask_(selected.id,pending ? 'Queued' : 'Completed',pending ? 'Waiting for next batch or provider cooldown' : 'Selected task finished')) return {status:'Superseded'};
-      if (pending) pubScheduleSelectedContinuation_(selected.id,result.nextDelayMs || result.result && result.result.nextDelayMs || 60000);
+      if (pending) pubScheduleSelectedContinuation_(selected.id,result.nextDelayMs || result.result && result.result.nextDelayMs || 60000,false,true);
+      else if (pubSelectedTask_().id === selected.id) pubClearSelectedContinuations_();
       return {status:pending ? 'Queued' : 'Completed',mode:selected.mode,result};
     } catch (error) {
       if (error.publicationStopped) throw error;
       if (error.publicationBusy || /Service Spreadsheets timed out/i.test(error.message || '')) {
-        pubScheduleSelectedContinuation_(selected.id);
+        pubScheduleSelectedContinuation_(selected.id,60000,false,true);
+        try { pubUpdateSelectedTask_(selected.id,'Queued','Waiting for writer or retry after Sheets timeout'); }
+        catch (updateError) { if (!updateError.publicationBusy) throw updateError; }
         return {status:'Queued',mode:selected.mode,message:'Waiting for the active writer or a transient Sheets timeout'};
       }
-      pubUpdateSelectedTask_(selected.id,'Error',error.message);
+      if (pubUpdateSelectedTask_(selected.id,'Error',error.message)) pubClearSelectedContinuations_();
       throw error;
     }
   });

@@ -1,13 +1,13 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-11-21
 ---
 
 # Asri Agent Rules
 
 Defines project boundaries and the reading routes needed to work safely on Asri Agent.
 
-Use workspace rules, then [INDEX.md](INDEX.md) and [docs/AGENT_CONTEXT.md](docs/AGENT_CONTEXT.md). Read other documentation only for the relevant task.
+Read the [workspace instructions](../../AGENTS.md) first. Then read [INDEX.md](INDEX.md) and [docs/AGENT_CONTEXT.md](docs/AGENT_CONTEXT.md). Read other documentation only for the relevant task.
 
 ## Free Resources Only
 

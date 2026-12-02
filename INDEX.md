@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-10-04
 ---
 
 # Asri Agent Index
@@ -29,7 +29,8 @@ Asri_Agent/
 │   ├── 20_TaskControl.gs            # shared cancellation and explicit task resumption
 │   ├── 21_StageControl.gs           # durable selection, separate stages and pipeline pause
 │   ├── 22_ExactAbstractRecovery.gs   # saved DOI abstracts and exact repository recovery
-│   └── 23_PublicationDeduplication.gs # exact-title DOI/journal preference and read-only preview
+│   ├── 23_PublicationDeduplication.gs # exact-title DOI/journal preference and read-only preview
+│   └── 24_InstitutionalSources.gs   # Technion CRIS OAI-PMH and ORCID public-works adapters
 ├── config/                          # public, evidenced member identity extensions
 ├── tests/                           # local tests with mocked Google services
 ├── menu/                            # workbook-bound manual tasks and execution status
@@ -76,6 +77,7 @@ Read [project rules](AGENTS.md) first, then choose the relevant route.
 | collection recovery and free provider evidence | [docs/COLLECTION_RECOVERY.md](docs/COLLECTION_RECOVERY.md) |
 | saved-record abstract and repository recovery | [src/22_ExactAbstractRecovery.gs](src/22_ExactAbstractRecovery.gs) |
 | publication adapters | [src/11_PublicationAdapters.gs](src/11_PublicationAdapters.gs) |
+| Technion CRIS and ORCID collection | [src/24_InstitutionalSources.gs](src/24_InstitutionalSources.gs) |
 | DOI and exact-title duplicate rules | [src/23_PublicationDeduplication.gs](src/23_PublicationDeduplication.gs) |
 | live phase and working row | [src/16_RunActivity.gs](src/16_RunActivity.gs) |
 | stop and resume ASRI tasks | [src/20_TaskControl.gs](src/20_TaskControl.gs) |

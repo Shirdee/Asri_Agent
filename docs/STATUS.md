@@ -1,11 +1,52 @@
 ---
 created: 2026-09-27
-updated: 2026-09-29
+updated: 2026-10-06
 ---
 
 # Asri Agent Status
 
 Records verified implementation, live import progress, and unresolved coverage/classification limits.
+
+## Timeout Recovery Fix — 5 October 2026
+
+The 4 October pipeline stalled after `runSelectedPublicationTask` started at 10:54:16 Israel time and hit the six-minute execution limit after 360.731 seconds. Its old continuation was deleted at worker entry, and hard termination prevented scheduling the next one. Cleanup cleared live activity but left the selected task Running. Collection checkpoints and 8,366 stored records remained; no new pipeline mail was verified.
+
+Runtime HEAD and immutable **library 32** now prearm a seven-minute recovery trigger before work. Normal batches replace it with the requested continuation delay; completion, fatal error and stop paths remove it. Idle cleanup also requeues abandoned Running tasks without resetting saved progress. Only `16_RunActivity` and `21_StageControl` changed in the live runtime; the bound menu now pins library 32. Other local 0.9.0 source-adapter work remains undeployed. Both changed runtime files match upload readback. Validation: 215 local checks and 179 tests against the isolated live publication runtime pass, including forced termination, trigger-creation failure, cooldown, stopped-task and task-control lock contention cases. The first recovery attempt at 08:59:52 hit transient task-control lock contention; library 32 also treats that condition as retryable and preserves the continuation when the status lock remains busy.
+
+**Live startup verified:** `startFullPublicationPipeline` completed at 09:02:38 Israel time through the internal browser. Its automatic worker started at **09:04:09**. At **09:05**, RunStatus showed Pipeline/Running, active Collection and a saved page at **ScanStatus!242**; three sources had current-day updates. Triggers showed the monthly handler, activity cleanup and the prearmed selected-task continuation while collection was active. No checkpoint reset or new scheduled cycle was requested. Completion and email sending remain unverified; the founder requested no ongoing monitoring once running. The workbook menu prompted for authorization, so startup used the already-authorized standalone runtime editor.
+
+### Change and Evidence Trace
+
+| Item | Implementation or evidence |
+|---|---|
+| Lost continuation after hard timeout | [Selected-task controller](../src/21_StageControl.gs): `runSelectedPublicationTask` prearms recovery; `pubScheduleSelectedContinuation_` creates the replacement before deleting existing triggers. |
+| Stale Running state after the writer exits | [Activity cleanup](../src/16_RunActivity.gs): `refreshPublicationActivity` restores a continuation and queues the abandoned selection without resetting collection. |
+| First recovery attempt failed on a temporary lock | Execution beginning 5 October at 08:59:52 failed after 28.546 seconds with `Another task selection is being saved; retry shortly`. Library 32 marks this contention retryable and schedules before attempting the status update. |
+| Deployment sequence | Library 31 introduced timeout recovery; library 32 superseded it with lock-contention retry. Runtime HEAD changed only the two files above; the existing bound-menu manifest now pins 32. Readback verified both runtime files and the menu pin. |
+| Regression coverage | [TESTING.md](TESTING.md#timeout-and-lock-recovery-verification--5-october-2026) maps five regressions in [publications.test.js](../tests/publications.test.js) to the recovery behavior. |
+| Live recovery | 09:04:09 automatic execution and 09:05 saved source progress are the last verified observations, not a claim that processing remains active at a later reading. |
+| Local evidence | Ignored `.personal/timeout-recovery/` holds pre-change runtime/menu snapshots, the isolated deployed source and validation fixture, and `resumed.png`. These artifacts are local, not committed documentation dependencies. |
+| Verification boundary | Forced timeout recovery is proven in the local VM; a second real six-minute timeout was not induced. Pipeline completion, subsequent mail sending and inbox receipt were not checked. |
+
+**Next action:** no ongoing monitoring is configured or requested. On a later status request, inspect the latest execution and saved progress, then check `NewsletterDelivery` for new Sent receipts. Use [LOGGING.md](LOGGING.md#timeout-recovery-triage) for the evidence order. No Git commit or push was made.
+
+## CRIS and ORCID Adapters Built Locally — 4 October 2026
+
+Local runtime **0.9.0** adds Technion CRIS collection through the public OAI-PMH endpoint and ORCID public-works sources for every member with a verified ORCID. Details and smoke-test evidence are in [COLLECTION_RECOVERY.md](COLLECTION_RECOVERY.md#cris-oai-pmh-and-orcid-adapters--4-october-2026). `npm run validate` passes 210 tests. Nothing was uploaded, committed or run live; the deployed runtime is 0.8.9 plus timeout recovery/library 32.
+
+**Next owner/action:** founder approves upload. DEV then pushes 0.9.0, creates and pins the library version, runs one `UrlFetchApp` probe of `https://cris.technion.ac.il/ws/oai?verb=Identify` from Asri's Apps Script, then `recoverPublicationSources` to requeue the 26 CRIS rows. The 1 November pipeline then collects CRIS and ORCID sources.
+
+## Monthly Trigger Change — 4 October 2026
+
+The founder requested monthly execution on the 1st, with email arrival targeted by **08:00 Israel time on the 2nd**. Signed in as Asri, DEV changed the former 27th monthly trigger to **1st / midnight–01:00** and removed the former 13th trigger. Live readback shows exactly one enabled `runScheduledFullPublicationPipeline` trigger plus the unchanged disabled legacy `runPublicationPipeline` trigger. Reopening the saved trigger confirms Month timer, 1st, midnight–01:00 and immediate failure notifications. The Israel timezone is retained. Next cycle: **1 November 2026**, targeting **2 November at 08:00**. No processing or mail was invoked. Delivery timing remains unverified and can be delayed by provider/quota errors or operator stop state.
+
+Runtime remains 0.8.9/library 30; no source upload, commit or push was performed. Its historical twice-monthly installer/status helper still reports the old configured dates and must not be used to reinstall or infer the current live schedule. [NEWSLETTER.md](NEWSLETTER.md) records the live override. Existing local documentation edits are preserved.
+
+## One-Off June-Onward Dispatch — Sent 2026-09-29
+
+At the founder's request, Asri Gmail sent a retrospective of **25 distinct Yes-classified articles** with publication dates from **2026-06-01 through 2026-09-25** to Asri (`To`) and Dor (`Bcc`) only. The live Publications sheet supplied 28 eligible rows; three duplicate representations were consolidated for this email, favoring journal DOI records. Previously emailed articles were included as explicitly requested. Three HTML/plain-text parts carry 20, four and one article; the final part preserves the ATLAS article's 2,860-name author list. The associated ASRI member appears first in each email author list. Gmail send and message readback confirm the Asri sender, recipients and subjects for IDs `1a0ec42fb682795b`, `1a0ec433b646ed71` and `1a0ec43639af7db9`. Dor's inbox receipt remains unverified.
+
+This direct Gmail dispatch did **not** run the scraper or modify `NewsletterDelivery`, source checkpoints or the automated recipient configuration. Its historical send is therefore separate from the pipeline's duplicate-suppression ledger; future scheduled selection follows that ledger.
 
 ## Twice-Monthly Newsletter Service — Installed 2026-09-29
 
@@ -361,7 +402,7 @@ The founder requested an ARIA-designed newsletter to Asri itself after full proc
 
 Free MailApp checks quota before each issue and defers zero quota by 24 hours. Issues split at 20 articles/75,000 body bytes. Sending checkpoints and batch IDs stop automatic resends after ambiguous sends or failed receipts. The new send-only mail permission and execution-account email permission appear in both manifest sources. Existing workbook contracts, automatic enrichment policy and collection cursors remain unchanged. The concurrent manual-enrichment task completed the combined upload: all 15 runtime files and four bound-menu files match source byte-for-byte, with immutable library version 8 pinned in the menu. Runtime upload completed at 16:12:15 Jerusalem and menu upload at 16:13:06. The menu also forwards the newsletter retry handler. No real job, classification, mail send or new OAuth permission was invoked during verification.
 
-`npm run validate`: 100 combined tests pass. Illustrative [newsletter preview](newsletter-preview.html) and [390px preview](newsletter-preview-mobile.html) use the production renderer. Browser connection and local-file URL policy prevented visual inspection; no rendered pass is claimed. Newsletter OAuth authorization, inbox receipt and real-client rendering remain unverified. See [NEWSLETTER.md](NEWSLETTER.md) and [SETUP.md](SETUP.md#findings-newsletter-activation).
+`npm run validate`: 100 combined tests pass. Illustrative [newsletter preview](newsletter-preview.html) and [390px preview](newsletter-preview-mobile.html) use the production renderer. Browser connection and local-file URL policy prevented visual inspection; no rendered pass is claimed. Newsletter OAuth authorization, inbox receipt and real-client rendering remain unverified. See [NEWSLETTER.md](NEWSLETTER.md) and [SETUP.md](SETUP.md#findings-newsletter).
 
 
 ### Manual Enrichment and Classification — 2026-09-27

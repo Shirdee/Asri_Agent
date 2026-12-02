@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-10-05
 ---
 
 # ASRI Scraper Logging
@@ -67,6 +67,19 @@ flowchart LR
 5. After a resolved provider failure, use the existing recovery entrypoint. Do not clear data/cursors or start an overlapping import merely to test logging.
 
 Run `verifyPublicationLogging` in the Asri script editor to check both schemas and append access without fetching publications or resetting the pipeline. Local `npm run validate` includes correlation, append history, source retry diagnostics, redaction/literal safety, schema failure, and preservation of scraper errors when logging fails.
+
+## Timeout Recovery Triage
+
+Library 32 schedules a recovery continuation before selected-task work begins. A Started log without a final event may therefore describe an interrupted batch that will resume automatically. Selected task status alone is insufficient evidence of a live worker.
+
+1. Check Apps Script Executions for the actual start time, duration and Running, Timed Out or Failed outcome.
+2. Compare RunStatus's live Phase/Current row/Last update with the durable Pipeline phase and the latest saved ScanStatus cursor or Debug PagePersisted event.
+3. Check for `runSelectedPublicationTask` in Triggers. Its presence means recovery or another batch is scheduled, not that collection is currently active. Google may fire it later than its minimum delay.
+4. After a hard timeout, allow the prearmed continuation to resume saved work. Cleanup may show Queued while waiting. For task-control lock contention, the worker preserves a retry even if it cannot update the displayed status.
+5. If the task is Error or Stopped, inspect the error or operator intent before restarting. Do not clear checkpoints or invoke the scheduled fresh-cycle handler to repair a missing continuation. An authorized `startFullPublicationPipeline` resumes the selected flow from saved state.
+6. Verify email separately in `NewsletterDelivery`: a Sent receipt is evidence of a send, not confirmation of inbox delivery. Collection progress and a Completed editor command do not prove that emails were sent.
+
+The [5 October incident record](STATUS.md#timeout-recovery-fix--5-october-2026) links cause, changes, tests and startup evidence. This procedure is on demand; it does not establish a monitoring task.
 
 ## Consolidation History
 

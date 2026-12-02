@@ -6,6 +6,7 @@ function pubHttp_(url, provider) {
   if (key && provider === 'OpenAlex') headers.Authorization = 'Bearer ' + key;
   if (key && provider === 'Semantic Scholar') headers['x-api-key'] = key;
   if (key && provider === 'Scopus') headers['X-ELS-APIKey'] = key;
+  if (provider === 'ORCID') headers.Accept = 'application/json';
   let response;
   try { response = UrlFetchApp.fetch(asriUrl_(url), {muteHttpExceptions:true, followRedirects:true, headers}); }
   catch (_) { const error = new Error(provider + ' request interrupted'); error.retryable = true; throw error; }
@@ -17,7 +18,7 @@ function pubHttp_(url, provider) {
     error.blocked = [401,403].includes(code);
     throw error;
   }
-  if (/captcha|unusual traffic|verify you are human|cf-chl-|access denied|enable javascript and cookies to continue/i.test(body) && !/^\s*[\[{]/.test(body)) {
+  if (/captcha|unusual traffic|verify you are human|cf-chl-|access denied|enable javascript and cookies to continue/i.test(body) && !/^\s*(?:[\[{]|<\?xml|<OAI-PMH)/.test(body)) {
     const error = new Error(provider + ' access challenge'); error.blocked = true; throw error;
   }
   return body;
@@ -132,19 +133,6 @@ function pubPublicHtmlPage_(source, cursor) {
   for (const match of html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
     try { visit(JSON.parse(match[1])); } catch (_) {}
   }
-  // CRIS/Pure publication cards: keep DOI/title records even if detailed metadata is unavailable.
-  if (source.platform === 'Technion CRIS') {
-    const cards = html.match(/<li\b[^>]*class=["'][^"']*list-result-item[^"']*["'][\s\S]*?<\/li>/gi) || [];
-    cards.forEach(card => {
-      const title = card.match(/<a\b[^>]*href=["']([^"']*\/publications\/[^"']+)["'][^>]*>[\s\S]*?<span[^>]*>([\s\S]*?)<\/span>/i);
-      if (!title) return;
-      const doi = card.match(/https?:\/\/(?:dx\.)?doi\.org\/([^"'<\s]+)/i);
-      const authors = [...card.matchAll(/<a\b[^>]*class=["'][^"']*person[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)].map(m => pubPlain_(m[1]));
-      const date = pubPlain_(card).match(/\b(?:19|20)\d{2}\b/);
-      items.push({id:pubPlain_(title[1]), title:pubPlain_(title[2]), doi:doi && pubPlain_(doi[1]), link:pubAbsolute_(url, pubPlain_(title[1])), authors,
-        date:date && date[0], type:'Unknown'});
-    });
-  }
   // Only an explicit next link is safe to follow. No assumed pagination or exhaustive success.
   const next = html.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*rel=["']next["'][^>]*>/i)
     || html.match(/<a\b[^>]*rel=["']next["'][^>]*href=["']([^"']+)["'][^>]*>/i);
@@ -166,6 +154,8 @@ function pubAcquirePage_(source, cursor) {
   if (source.platform === 'Google Scholar') return pubScholarPage_(source, cursor);
   if (source.platform === 'Scopus') return pubScopusPage_(source, cursor);
   if (source.platform === 'Crossref') return pubCrossrefPage_(source, cursor);
+  if (source.platform === 'Technion CRIS') return pubCrisPage_(source, cursor);
+  if (source.platform === 'ORCID') return pubOrcidPage_(source);
   return pubPublicHtmlPage_(source, cursor);
 }
 function pubCrossref_(p) {

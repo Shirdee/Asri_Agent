@@ -1,11 +1,21 @@
 ---
 created: 2026-09-27
-updated: 2026-09-27
+updated: 2026-10-04
 ---
 
 # Publication Collection Recovery
 
 Records the investigation, supported recovery paths, free-provider safeguards, and live verification evidence.
+
+## CRIS OAI-PMH and ORCID Adapters — 4 October 2026
+
+The founder approved building free routes for the blocked CRIS and Scopus coverage. Local runtime **0.9.0** adds a Technion CRIS OAI-PMH adapter and an ORCID public-works adapter; see [ARCHITECTURE.md](ARCHITECTURE.md#technion-cris-and-orcid-sources). Both use public, unauthenticated, no-charge endpoints. CRIS MODS records carry DOI, abstract, full authors, Pure person UUIDs, ORCIDs and Scopus EIDs, so Technion-affiliated Scopus output arrives through CRIS without Elsevier entitlement. ORCID lists include works pushed by Scopus and Crossref.
+
+`npm run validate` passes **210 tests** (four new). A local smoke run against the live endpoints for one catalog member harvested 25 OAI pages in 138 seconds, verified one Pure UUID by redirect and returned **8 CRIS records dated 2026 onward**, all with DOI and abstract; ORCID returned 80 works, two dated 2026 onward. This is a Mac probe, **not Apps Script evidence**: UrlFetch originates from Google addresses and CRIS access from there is unverified.
+
+ResearchGate stays Blocked: it has no API, returns HTTP 403 and its terms prohibit automated collection. Its content largely mirrors Crossref, arXiv and PubMed, already collected.
+
+Not done: upload, library version, bound-menu pin, `recoverPublicationSources` live run and collection. These need founder approval. The monthly trigger runs only the deployed library.
 
 ## Closeout — 27 September 2026, 21:00 Jerusalem
 

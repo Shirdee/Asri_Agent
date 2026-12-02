@@ -79,6 +79,15 @@ function pubCatalog_() {
       url:identity.orcid ? 'https://api.crossref.org/works?filter=orcid:' + identity.orcid + '&rows=100&mailto=asri-recipient-1%40example.invalid'
         : pubCrossrefSearchUrl_(identity.aliases.join(' / '))});
   });
+  // A verified ORCID adds the researcher's public works list, which Scopus and Crossref also feed.
+  members.forEach((name,memberId) => {
+    const identity = pubMemberIdentity_(memberId);
+    if (!identity.orcid) return;
+    const id = memberId + '-orcid-01';
+    if (seen.has(id)) throw new Error('ORCID source ID collision: ' + id);
+    seen.add(id);
+    sources.push({id,memberId,memberName:name,platform:'ORCID',url:pubOrcidUrl_(identity.orcid)});
+  });
   return sources;
 }
 function pubState_(key, value, note) {

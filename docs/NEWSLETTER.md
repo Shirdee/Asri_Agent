@@ -7,6 +7,14 @@ updated: 2026-09-29
 
 Defines the newsletter's article selection, delivery history, email design, and activation checks.
 
+The one-off 29 September retrospective to Asri and Dor is recorded in [STATUS.md](STATUS.md#one-off-june-onward-dispatch--sent-2026-09-29). It used direct Gmail delivery, left the automated ledger unchanged, and does not verify Dor inbox receipt.
+
+## Monthly Schedule — 4 October 2026
+
+The founder changed the service to one cycle each month, targeting email arrival by **08:00 Asia/Jerusalem on the 2nd**. The live Asri-owned `runScheduledFullPublicationPipeline` trigger is saved for the **1st, midnight–01:00 Israel time**. This allows at least 31 hours before the target. The former 13th trigger was removed and the former 27th trigger was changed to the 1st. One disabled legacy `runPublicationPipeline` trigger remains. Immediate failure notifications remain enabled. The first future cycle is **1 November 2026**, targeting **2 November at 08:00**. No pipeline or mail was started during the change. Completion and receipt by the target remain unverified; provider limits, operator stops, runtime errors and mail quota can delay delivery.
+
+This is a live trigger configuration change; runtime remains 0.8.9/library 30. The historical installer `installTwiceMonthlyPublicationPipeline` and `publicationScheduleStatus` still contain the former 13th/27th configuration. Do not invoke that installer to restore this monthly schedule, or treat its configured dates as live trigger evidence. The historical twice-monthly sections below are superseded for current scheduling.
+
 ## Current Service — Installed 29 September 2026
 
 Runtime **0.8.9/library 30** and the bound menu are deployed. Asri owns two monthly triggers, starting the full pipeline on the 13th and 27th at 18:00–19:00 Israel time for the following morning's report. Each issue goes to Asri Gmail in To, with Lee and Dor in Bcc. The 2026+ Yes article gate, unsent backlog, member-first author display, delivery ledger and three-recipient quota check are active. The first scheduled cycle is due 13 October 2026; neither its completion by 09:00 nor client receipt has been verified. The earlier Asri-only receipt below is historical evidence for the prior recipient setup.

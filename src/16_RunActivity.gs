@@ -60,7 +60,7 @@ function pubFinishActivity_() {
   pubClearActivityChecks_();
 }
 function refreshPublicationActivity() {
-  // This cleanup never starts collection, changes checkpoints, or resets source cursors.
+  // Clear stale activity and restore continuation without changing checkpoints or source cursors.
   pubClearActivityChecks_();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) { pubScheduleActivityCheck_(); return {active:true}; }
@@ -69,6 +69,11 @@ function refreshPublicationActivity() {
     pubActivityRange_().setValues([['Phase','NA','No active publication operation'],['Current row','NA',''],['Last update','','']]);
     SpreadsheetApp.flush();
     pubRecordTaskStop_();
+    const selected = pubSelectedTask_();
+    if (!pubTasksStopped_() && selected && selected.status === 'Running') {
+      pubScheduleSelectedContinuation_(selected.id);
+      pubUpdateSelectedTask_(selected.id,'Queued','No active writer; recovery continuation scheduled');
+    }
     return {active:false};
   } finally { lock.releaseLock(); }
 }

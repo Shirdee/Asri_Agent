@@ -117,7 +117,7 @@ function recoverPublicationSources() {
     const account = PropertiesService.getScriptProperties().getProperty('SERPAPI_API_KEY') ? pubSerpAccount_() : null;
     const lock = pubOperationLock_(30000,'Recovery');
     try {
-      const rows = pubRows_('ScanStatus'), recoveryStarted = Date.now(); let requeued = 0, accessRequired = 0, identityQuarantined = 0, repositoryRecovered = 0, scholarMetadataRecovered = 0, metadataAttempts = 0;
+      const rows = pubRows_('ScanStatus'), recoveryStarted = Date.now(); let requeued = 0, crisRequeued = 0, accessRequired = 0, identityQuarantined = 0, repositoryRecovered = 0, scholarMetadataRecovered = 0, metadataAttempts = 0;
       const publications = pubRows_('PublicationData').map(pubFromRow_);
       publications.forEach(p => {
         const eligible = pubInScope_(p) && pubHasVerifiedAssociation_(p) && metadataAttempts < 5 && Date.now()-recoveryStarted < ASRI_PUB.BUDGET_MS-30000;
@@ -147,13 +147,18 @@ function recoverPublicationSources() {
         if (account && row[2] === 'Google Scholar' && ['Blocked','Error'].includes(row[4]) && /access challenge|HTTP (?:403|429)|pagination control|publication list unavailable/.test(row[9])) {
           row[4] = 'Pending'; requeued++;
         }
+        // Earlier HTML attempts were blocked; the OAI-PMH adapter restarts from its own first cursor.
+        if (row[2] === 'Technion CRIS' && row[4] === 'Blocked' && /HTTP 40[13]|access challenge|no supported publication metadata/.test(row[9])) {
+          row[4] = 'Pending'; row[5] = ''; row[7] = 0; crisRequeued++;
+        }
         if (row[2] === 'Scopus' && row[4] === 'Error' && /HTTP 30[1278]/.test(row[9])) {
           row[4] = 'Blocked'; row[9] = 'Scopus API entitlement required; website redirects are not publication data'; accessRequired++;
         }
       });
-      if (requeued || accessRequired) pubWrite_('ScanStatus',rows);
+      if (requeued || crisRequeued || accessRequired) pubWrite_('ScanStatus',rows);
+      if (crisRequeued) pubState_('Pipeline phase','Collection',crisRequeued + ' Technion CRIS sources requeued for OAI-PMH collection; saved data and counts retained');
       if (requeued) pubState_('Pipeline phase','Collection',requeued + ' Scholar sources recovered through verified free SerpAPI; saved data/cursors retained');
-      const result = {requeued,accessRequired,identityQuarantined,repositoryRecovered,scholarMetadataRecovered,serpApiSearchesLeft:account && account.plan_searches_left};
+      const result = {requeued,crisRequeued,accessRequired,identityQuarantined,repositoryRecovered,scholarMetadataRecovered,serpApiSearchesLeft:account && account.plan_searches_left};
       pubDebug_('INFO','CollectionRecovery',null,result); return result;
     } finally { lock.releaseLock(); }
   });

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-27
-updated: 2026-09-29
+updated: 2026-10-05
 ---
 
 # Asri Publication Architecture
@@ -216,6 +216,12 @@ flowchart TD
 
 The logging wrapper records every publication entrypoint and shares a run ID across nested pipeline phases. Run and debug history use append-only Runs and Debug tabs in one ASRI Scraper Logs workbook in the project folder. Both writers use ASRI_LOG.WORKBOOK_ID. Data/cursors persist before success events. Logging failures remain visible in the Apps Script console and, when the status lock is available, RunStatus. They do not replace scraper errors or cause a cursor reset. See [LOGGING.md](LOGGING.md) for schemas and recovery.
 
+## Technion CRIS and ORCID Sources
+
+Runtime 0.9.0 adds `24_InstitutionalSources.gs`. Technion CRIS profile pages return HTTP 403 and its `robots.txt` disallows the per-person RSS feeds, so catalog CRIS sources harvest the public OAI-PMH endpoint (`/ws/oai`, MODS format) by publication-year set, from the minimum year to the following year. Each record names Technion people by Pure person UUID. A UUID belongs to a member only when the portal redirects `/en/persons/<uuid>/` to the catalog profile slug, or when the record carries the member's verified ORCID. Verified UUIDs persist in the `ASRI_CRIS_PERSONS` script property; rejected candidates are cached for six hours. Pages are fetched with the site's five-second crawl delay and cached in chunks for six hours, so the 26 CRIS sources share one harvest. Staff email roles in the export are never parsed or stored. A member whose UUID never appears in the harvested sets finishes Partial.
+
+Each member with a verified ORCID also gets a generated `<member>-orcid-01` source reading `pub.orcid.org/v3.0/<orcid>/works` as JSON. Work summaries supply title, DOI, date, type and venue; authors come from the existing DOI enrichment. Like generated Crossref identity searches, these sources are appended by `pubReconcileCrossrefSources_` without reinitializing ScanStatus. `recoverPublicationSources` requeues CRIS rows previously Blocked by HTML access with an empty cursor, retaining saved counts and data.
+
 ## Crossref Member Discovery
 
 The runtime derives one Crossref source per stored member ID, including members with no profile links. The original Members, Sources and raw catalog tabs remain read-only. Source IDs use `<member-id>-crossref-01`; ScanStatus contains the 252 profile sources plus 51 searches. Reconciliation appends missing Crossref states under the runtime lock and returns Pipeline phase to Collection while retaining stored publication rows, original scan statuses, attempts and cursors. Automatic continuations reconcile before choosing a phase; `addCrossrefSources` provides an explicit setup entrypoint and schedules collection when needed. Catalog profile changes still require normal initialization.
@@ -240,17 +246,22 @@ RunStatus keeps `Phase`, `Current row`, and `Last update` together in that order
 
 The former persistent Phase value is migrated to `Pipeline phase` without changing its checkpoint or note. Pipeline routing, retries, recovery and continuations read this durable value. Activity completion or failure clears Phase to `NA`, Current row to `NA`, and Last update to an empty cell. A scheduled continuation does not imply active processing.
 
-Each active operation creates one temporary cleanup check. Normal completion removes it. After cancellation or a hard timeout, the check clears stale activity once the shared write lock becomes available, normally within one minute plus Google's trigger delay. A busy check preserves the running worker's status and schedules one later check. It never starts collection, changes the checkpoint, resets cursors or alters publication data. The bound menu exposes a forwarding handler for checks created by library calls.
+Each active operation creates one temporary cleanup check. Normal completion removes it. After cancellation or a hard timeout, the check clears stale activity once the shared write lock becomes available, normally within one minute plus Google's trigger delay. A busy check preserves the running worker's status and schedules one later check. It preserves checkpoints, source cursors and publication data. If a selected task still says Running after the writer lock is released, cleanup restores its continuation and marks it Queued. Each selected worker also creates a seven-minute recovery continuation before doing work; normal completion replaces that trigger with the requested batch or provider-cooldown delay, while a hard timeout leaves it available. Successful completion, fatal errors and explicit stops remove selected continuations. The bound menu exposes a forwarding handler for checks created by library calls. Task-control lock contention is retryable: the worker schedules the next invocation before attempting to display Queued, and preserves that retry if the display update also encounters a busy control lock. The seven-minute delay is a minimum, not an execution-time guarantee.
 
 ```mermaid
 flowchart LR
-  Worker[Runtime or menu operation] -->|Acquire shared write lock| Activity[Phase, Current row, local Last update]
+  Selected[Selected-task worker] -->|Before work: schedule seven-minute fallback| Recovery[Recovery continuation]
+  Selected --> Worker[Runtime or menu operation]
+  Worker -->|Acquire shared write lock| Activity[Phase, Current row, local Last update]
   Worker -->|Save resumable step| Checkpoint[Pipeline phase]
   Activity -->|Completion or failure; release lock| Idle[Phase NA; row NA; blank update time]
   Watchdog[Temporary cleanup check] -->|Lock free after interrupted work| Idle
   Watchdog -->|Lock held; preserve current status| Later[Retry check after one minute]
   Later --> Watchdog
-  Checkpoint -->|Next one-shot invocation| Worker
+  Watchdog -->|Abandoned Running selection: ensure continuation| Recovery
+  Recovery -->|Resume saved phase and cursors| Selected
+  Worker -->|Normal pending result: replace fallback with requested delay| Recovery
+  Checkpoint -->|Saved data for next invocation| Selected
 ```
 
 ## Interrupted Saved-Job Recovery — Legacy Compatibility

@@ -1529,7 +1529,7 @@ test('Scholar metadata rejects other citation and title and quota leaves enrichm
 test('identity extension appends stable Crossref searches and retains original scan checkpoints',()=>{
  const h=harness({currentScope:true});h.c.initializePublications();h.sheets.get('ScanStatus').rows[1][5]='saved-cursor';
  h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{orcid:'0000-0003-2198-3539',evidence:'Verified institutional page'}}));
- assert.equal(h.c.pubReconcileCrossrefSources_().added,1);assert.equal(h.sheets.get('ScanStatus').rows[1][5],'saved-cursor');assert.equal(h.c.pubReconcileCrossrefSources_().added,0);
+ assert.equal(h.c.pubReconcileCrossrefSources_().added,2);assert.ok(h.sheets.get('ScanStatus').rows.some(r=>r[0]==='m1-orcid-01'&&r[2]==='ORCID'));assert.equal(h.sheets.get('ScanStatus').rows[1][5],'saved-cursor');assert.equal(h.c.pubReconcileCrossrefSources_().added,0);
  const s=h.c.pubCatalog_().find(s=>s.id==='m1-crossref-identity-01');let requested;
  h.c.UrlFetchApp.fetch=url=>{requested=url;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({message:{items:[{DOI:'10.1234/orcid',title:['Exact identity'],author:[{given:'M',family:'One',ORCID:'https://orcid.org/0000-0003-2198-3539'}],published:{'date-parts':[[2026]]}}],'total-results':1}})};};
  const page=h.c.pubAcquirePage_(s,'');assert.equal(page.items.length,1);assert.ok(requested.includes('filter=orcid:0000-0003-2198-3539,from-pub-date:2026-01-01'));assert.equal((requested.match(/filter=/g)||[]).length,1);
@@ -1733,4 +1733,106 @@ test('reviewed title rendering variants merge without collapsing numbered studie
  assert.equal(c.pubTitleIdentity_('Fe K$\\alpha$ Line'),c.pubTitleIdentity_('Fe Kα Line'));
  assert.notEqual(c.pubTitleIdentity_(title),c.pubTitleIdentity_(title.replace('. I.','. II.')));
  assert.notEqual(c.pubTitleIdentity_('PG 1211+143'),c.pubTitleIdentity_('PG 1211+144'));
+});
+function crisRecord({uuid,title,doi='',date='2026-03-01',people,abstract='',genre='contributiontojournal.article',deleted=false}) {
+ if(deleted) return `<record><header status="deleted"><identifier>oai:pure.atira.dk:publications/${uuid}</identifier></header></record>`;
+ const names=people.map(p=>`<mods:name type="personal" authority="local"><mods:role><mods:roleTerm type="text" authority="pure/role">author</mods:roleTerm></mods:role>${p.uuid?`<mods:nameIdentifier type="pure/uuid">${p.uuid}</mods:nameIdentifier>`:''}${p.orcid?`<mods:nameIdentifier type="orcid" typeURI="x">${p.orcid}</mods:nameIdentifier>`:''}<mods:role><mods:roleTerm type="text" authority="pure/email">private@technion.ac.il</mods:roleTerm></mods:role><mods:namePart type="given">${p.given}</mods:namePart><mods:namePart type="family">${p.family}</mods:namePart></mods:name>`).join('');
+ return `<record><header><identifier>oai:pure.atira.dk:publications/${uuid}</identifier></header><metadata><mods:mods><mods:identifier type="pure/uuid">${uuid}</mods:identifier>${doi?`<mods:identifier type="doi">${doi}</mods:identifier>`:''}<mods:relatedItem type="host"><mods:titleInfo><mods:title>Host Journal</mods:title></mods:titleInfo><mods:identifier type="doi">10.9999/host</mods:identifier></mods:relatedItem><mods:titleInfo lang="eng"><mods:title>${title}</mods:title></mods:titleInfo>${names}<mods:genre type="publicationType" authority="dct">???researchoutput.researchoutputtypes.${genre}???</mods:genre><mods:originInfo><mods:dateIssued encoding="w3cdtf">${date}</mods:dateIssued></mods:originInfo><mods:abstract type="content">${abstract}</mods:abstract></mods:mods></metadata></record>`;
+}
+function crisPage(records,token='',total=records.length) { return `<?xml version="1.0" encoding="UTF-8"?><OAI-PMH><ListRecords>${records.join('')}<resumptionToken cursor="0" completeListSize="${total}">${token}</resumptionToken></ListRecords></OAI-PMH>`; }
+function crisMock(h,pages,redirects) {
+ const requests=[];
+ h.c.UrlFetchApp.fetch=(url,options={})=>{requests.push({url,options});
+  const person=url.match(/\/en\/persons\/([^/]+)\/$/);
+  if(person){assert.equal(options.followRedirects,false);const target=redirects[person[1]];return {getResponseCode:()=>target?301:200,getAllHeaders:()=>target?{Location:'https://cris.technion.ac.il/en/persons/'+target+'/'}:{},getContentText:()=>''};}
+  const token=decodeURIComponent((url.match(/resumptionToken=([^&]+)/)||[])[1]||''),body=pages[token||url.match(/set=([^&]+)/)[1]];
+  if(body==null) throw new Error('Mock missing: '+url);
+  return {getResponseCode:()=>200,getContentText:()=>body};};
+ return requests;
+}
+const crisSource={id:'m1-cris',memberId:'m1',memberName:'Member One',platform:'Technion CRIS',url:'https://cris.technion.ac.il/en/persons/member-one/'};
+test('CRIS OAI-PMH collects only records whose Pure person UUID redirects to the catalog profile',()=>{
+ const h=harness({currentScope:true});
+ const own=crisRecord({uuid:'p1',title:'Satellite attitude control',doi:'10.1234/Sat',abstract:'&lt;p&gt;Orbit &amp;amp; access denied captcha study&lt;/p&gt;',people:[{uuid:'u-member',given:'Member',family:'One'},{given:'Ext',family:'Author'}]});
+ const namesake=crisRecord({uuid:'p2',title:'Different One paper',people:[{uuid:'u-other',given:'Other',family:'One'}]});
+ const unrelated=crisRecord({uuid:'p3',title:'Unrelated',people:[{uuid:'u-x',given:'X',family:'Person'}]});
+ const pages={'publications%3Ayear2026':crisPage([own,namesake],'tok-1',4),'tok-1':crisPage([unrelated,crisRecord({uuid:'p4',deleted:true})],'',4)};
+ const requests=crisMock(h,pages,{'u-member':'member-one','u-other':'other-one'});
+ const first=h.c.pubAcquirePage_(crisSource,'');
+ assert.equal(first.items.length,1);assert.equal(first.next,'publications:year2026|tok-1');assert.equal(first.complete,false);
+ const item=first.items[0];assert.equal(item.doi,'10.1234/Sat');assert.equal(item.venue,'Host Journal');assert.equal(item.type,'journal-article');
+ assert.deepEqual([...item.authors],['Member One','Ext Author']);assert.equal(item.date,'2026-03-01');
+ const p=h.c.pubNormalize_(item,crisSource);assert.equal(p.doi,'10.1234/sat');assert.equal(p.type,'article');assert.equal(p.abstract,'Orbit & access denied captcha study');
+ assert.doesNotMatch(JSON.stringify(p),/private@technion/);
+ assert.deepEqual(JSON.parse(h.properties.get('ASRI_CRIS_PERSONS')),{'u-member':'member-one'});
+ const last=h.c.pubAcquirePage_(crisSource,first.next);assert.equal(last.items.length,0);assert.equal(last.next,'');assert.equal(last.complete,true);
+ assert.equal(requests.filter(r=>/\/persons\//.test(r.url)).length,2);
+ // A second member source reuses the harvested pages and the verified UUID without new requests.
+ const before=requests.length;h.c.pubAcquirePage_(crisSource,'');h.c.pubAcquirePage_(crisSource,first.next);assert.equal(requests.length,before);
+});
+test('CRIS accepts verified ORCID matches, marks unseen members partial and restarts expired tokens',()=>{
+ const h=harness({currentScope:true});h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{orcid:'0000-0003-2198-3539',evidence:'Verified institutional page'}}));
+ const orcidOnly=crisRecord({uuid:'p1',title:'ORCID-proved work',people:[{uuid:'u-renamed',given:'M.',family:'Renamed',orcid:'0000-0003-2198-3539'}]});
+ crisMock(h,{'publications%3Ayear2026':crisPage([orcidOnly])},{});
+ const page=h.c.pubAcquirePage_(crisSource,'');assert.equal(page.items.length,1);assert.equal(page.partial,true);assert.match(page.detail,/coverage unverified/);
+ const h2=harness({currentScope:true});crisMock(h2,{'publications%3Ayear2026':crisPage([]),'stale':'<?xml version="1.0"?><OAI-PMH><error code="badResumptionToken">expired</error></OAI-PMH>'},{});
+ const restart=h2.c.pubAcquirePage_(crisSource,'publications:year2026|stale');assert.equal(restart.next,'publications:year2026|');assert.equal(restart.items.length,0);
+ const h3=harness({currentScope:true});crisMock(h3,{'publications%3Ayear2026':'<?xml version="1.0"?><OAI-PMH><error code="noRecordsMatch">none</error></OAI-PMH>'},{});
+ assert.equal(h3.c.pubAcquirePage_(crisSource,'').next,'');
+});
+test('ORCID public works use the verified member ORCID, prefer DOI summaries and request JSON',()=>{
+ const h=harness({currentScope:true});h.properties.set('ASRI_MEMBER_IDENTITIES',JSON.stringify({m1:{orcid:'0000-0003-2198-3539',evidence:'Verified institutional page'}}));
+ const s=h.c.pubCatalog_().find(s=>s.platform==='ORCID');assert.equal(s.id,'m1-orcid-01');assert.equal(s.url,'https://pub.orcid.org/v3.0/0000-0003-2198-3539/works');
+ let options;h.c.UrlFetchApp.fetch=(url,o)=>{options=o;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({group:[
+  {'work-summary':[{'put-code':1,title:{title:{value:'No DOI copy'}},type:'journal-article','publication-date':{year:{value:'2026'}}},
+   {'put-code':2,title:{title:{value:'Orbit paper'}},type:'journal-article','journal-title':{value:'Space Journal'},'publication-date':{year:{value:'2026'},month:{value:'04'},day:{value:'02'}},
+    'external-ids':{'external-id':[{'external-id-type':'issn','external-id-value':'1234-5678','external-id-relationship':'part-of'},{'external-id-type':'doi','external-id-value':'10.1234/ORBIT','external-id-relationship':'self'}]}}]},
+  {'work-summary':[{'put-code':3,title:{title:{value:'Old talk'}},type:'lecture-speech','publication-date':{year:{value:'2019'}}}]}]})};};
+ const page=h.c.pubAcquirePage_(s,'');assert.equal(options.headers.Accept,'application/json');assert.equal(page.complete,true);assert.equal(page.items.length,2);
+ const [orbit]=page.items;assert.equal(orbit.doi,'10.1234/ORBIT');assert.equal(orbit.date,'2026-04-02');assert.equal(orbit.venue,'Space Journal');
+ const p=h.c.pubNormalize_(orbit,s);assert.equal(p.type,'article');assert.equal(p.note,'Author list unavailable from provider');assert.equal(h.c.pubInScope_(h.c.pubNormalize_(page.items[1],s)),false);
+ assert.throws(()=>h.c.pubAcquirePage_({...s,url:'https://pub.orcid.org/v3.0/0000-0001-6969-0634/works'},''),/does not match verified member identity/);
+});
+test('recovery requeues HTML-blocked CRIS sources for OAI-PMH without touching other blocks',()=>{
+ const h=harness();h.c.initializePublications();
+ const rows=h.sheets.get('ScanStatus').rows;rows[1]=['s1','m1','Technion CRIS','https://cris.technion.ac.il/en/persons/member-one/','Blocked','https://cris.technion.ac.il/old',3,2,'','Technion CRIS HTTP 403'];
+ rows[2]=['s2','m2','ResearchGate','https://www.researchgate.net/profile/Two','Blocked','',0,1,'','ResearchGate HTTP 403'];
+ const result=h.c.recoverPublicationSources();assert.equal(result.crisRequeued,1);
+ assert.deepEqual(rows[1].slice(4,8).map(String),['Pending','','3','0']);assert.equal(rows[2][4],'Blocked');
+});
+
+test('hard execution termination retains recovery and resumes the same selected task',()=>{
+ const h=selectedStageFixture();h.c.startFullPublicationPipeline();const id=h.selected().id;
+ vm.runInContext('pubRunPublicationPipeline_ = function() { while (true) {} };',h.c);
+ assert.throws(()=>vm.runInContext('runSelectedPublicationTask()',h.c,{timeout:100}),/Script execution timed out/);
+ assert.equal(h.selected().status,'Running');assert.equal(h.stageTriggers().length,1);
+ h.c.refreshPublicationActivity();assert.equal(h.selected().status,'Queued');assert.equal(h.stageTriggers().length,1);
+ h.c.pubRunPublicationPipeline_=()=>({phase:'Published'});
+ assert.equal(h.c.runSelectedPublicationTask().status,'Completed');assert.equal(h.selected().id,id);assert.equal(h.stageTriggers().length,0);
+});
+test('failed recovery trigger creation retains the previous continuation and does not start work',()=>{
+ const h=selectedStageFixture();h.c.startFullPublicationPipeline();const prior=h.stageTriggers()[0];
+ h.c.ScriptApp.newTrigger=()=>{throw Error('Trigger service unavailable');};
+ let ran=false;h.c.pubRunPublicationPipeline_=()=>{ran=true;return {phase:'Published'};};
+ assert.throws(()=>h.c.runSelectedPublicationTask(),/Trigger service unavailable/);
+ assert.equal(ran,false);assert.equal(h.stageTriggers()[0],prior);
+});
+test('normal provider cooldown replaces emergency recovery with the requested delay',()=>{
+ const h=selectedStageFixture();h.c.startFullPublicationPipeline();const delays=[],original=h.c.ScriptApp.newTrigger;
+ h.c.ScriptApp.newTrigger=name=>{const builder=original(name);builder.after=ms=>{if(name==='runSelectedPublicationTask')delays.push(ms);return builder;};return builder;};
+ h.c.pubRunPublicationPipeline_=()=>({phase:'Collection',nextDelayMs:86400000});
+ assert.equal(h.c.runSelectedPublicationTask().status,'Queued');assert.deepEqual(delays,[420000,86400000]);assert.equal(h.stageTriggers().length,1);
+});
+test('idle recovery does not resume stopped or failed selected tasks',()=>{
+ for(const status of ['Stopped','Error','Completed']) {
+  const h=selectedStageFixture();h.c.startFullPublicationPipeline();h.c.pubClearSelectedContinuations_();h.c.pubUpdateSelectedTask_(h.selected().id,status,'test');
+  h.c.refreshPublicationActivity();assert.equal(h.selected().status,status);assert.equal(h.stageTriggers().length,0);
+ }
+});
+
+test('task-control lock contention preserves a retry even when status cannot be updated',()=>{
+ const h=selectedStageFixture();h.c.startFullPublicationPipeline();const id=h.selected().id;
+ h.c.LockService.getUserLock=()=>({tryLock:()=>false,releaseLock(){}});
+ const result=h.c.runSelectedPublicationTask();assert.equal(result.status,'Queued');
+ assert.equal(h.selected().id,id);assert.notEqual(h.selected().status,'Error');assert.equal(h.stageTriggers().length,1);
 });
